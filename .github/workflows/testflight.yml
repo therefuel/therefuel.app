@@ -26,6 +26,7 @@ concurrency:
 jobs:
   verify:
     name: Verify on Xcode 26
+    if: ${{ !(github.repository == 'therefuel/therefuel.app' && github.ref == 'refs/heads/beta/internal' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')) }}
     runs-on: macos-26
     timeout-minutes: 45
     steps:
@@ -141,11 +142,14 @@ jobs:
           echo "Apple credential preflight passed (read-only checks)."
 
   publish:
-    name: Sign and upload internal-only beta
+    name: Verify, sign and upload internal-only beta
     if: github.repository == 'therefuel/therefuel.app' && github.ref == 'refs/heads/beta/internal' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
-    needs: [verify, credentials]
-    runs-on: macos-26
-    timeout-minutes: 45
+    needs: credentials
+    # A single Mac runs release verification and signing; PRs stay credential-free.
+    runs-on: macos-15
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+    timeout-minutes: 60
     # The repository owner must create this environment, limit it to
     # beta/internal, require their approval, and store credentials HERE.
     environment: internal-testflight
@@ -172,6 +176,25 @@ jobs:
         run: |
           actual="$(git rev-parse HEAD)"
           [[ "$actual" == "$EXPECTED_SHA" ]] || { echo "Release branch moved; approve a new deployment." >&2; exit 1; }
+      - name: Require current Apple SDK
+        run: |
+          xcodebuild -version
+          sdk="$(xcrun --sdk iphoneos --show-sdk-version)"
+          if [[ "${sdk%%.*}" -lt 26 ]]; then
+            echo "An iOS 26 or newer SDK is required for current TestFlight uploads." >&2
+            exit 1
+          fi
+      - name: Build and run simulator tests
+        run: bash scripts/test-ios.sh
+      - name: Verify unsigned Release archive
+        run: bash scripts/archive-ios.sh
+      - name: Validate publishing script
+        run: |
+          bash -n scripts/publish-testflight.sh
+          python3 scripts/test-materialize-asc-key.py
+          python3 scripts/test-check-asc-access.py
+          node --test tools/asc-setup/setup.test.mjs
+
       - name: Archive, sign and upload to TestFlight
         env:
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
