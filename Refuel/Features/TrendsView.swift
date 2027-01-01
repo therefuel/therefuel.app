@@ -105,7 +105,7 @@ struct TrendsView: View {
                     ForEach(Array(raw.suffix(20).reversed())) { item in
                         HStack {
                             VStack(alignment: .leading, spacing: 4) {
-                                Text(item.date.formatted(date: .abbreviated, time: .shortened)).font(.subheadline)
+                                Text(item.recordedDay.map { $0 + " · daily total" } ?? item.date.formatted(date: .abbreviated, time: .shortened)).font(.subheadline)
                                 Text("\(item.sourceName) · \(item.origin)").font(.caption).foregroundStyle(.secondary)
                             }
                             Spacer()

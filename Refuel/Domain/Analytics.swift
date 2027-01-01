@@ -54,7 +54,7 @@ enum Analytics {
 
     static func dailyPoints(_ samples: [Observation], metric: Metric, sourceID: String, calendar: Calendar = .current) -> [DailyPoint] {
         let matching = samples.filter { $0.metric == metric && $0.sourceID == sourceID }
-        return Dictionary(grouping: matching, by: { calendar.startOfDay(for: $0.groupingDate) })
+        return Dictionary(grouping: matching, by: { calendar.startOfDay(for: $0.groupingDate(in: calendar)) })
             .compactMap { day, values in
                 summaries(values, metric: metric).first.map { DailyPoint(date: day, value: $0.value, sampleCount: $0.count) }
             }.sorted { $0.date < $1.date }

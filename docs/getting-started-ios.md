@@ -38,7 +38,7 @@ Run `bash scripts/test-ios.sh` on macOS with Xcode and at least one installed iP
 ## Known limitations / next milestones
 
 - Xcode compilation/simulator tests are required before release. The initial Linux workspace cannot run the Apple SDK.
-- HealthKit supports selected read-only quantity samples and sleep stages, but vendor write support is not verified on a real device. No direct Oura, Hume, Stelo, Cronometer or Lumen API claims. See [integration spec](spec/integrations.md).
+- HealthKit supports selected read-only quantity samples and sleep stages, but vendor write support is not verified on a real device. No direct Oura, Hume, Stelo, Cronometer or Lumen API claims. Cronometer daily CSV is supported for documented layouts with recognized columns. See [integration spec](spec/integrations.md).
 - HealthKit sync is foreground and bounded; repeat Sync now to continue long histories. No background delivery or automatic refresh. Disconnect stops app reads, not system permissions. Existing cached records remain until deleted. Revocations are not detectable from empty reads.
 - The app loads a 90-day window ending on the selected day; the database/export retains all imported history. Imported file edits, multi-source normalization/prioritization, individual source deletion, richer event overlays and experiments remain follow-up work.
 - Canonical display units are currently fixed (kg, mg/dL, g, mL, etc.). Sleep intervals group by ending date; totals are per source and can have incomplete/overlapping samples. No clinical thresholds, fasting targets, dietary goals or medication recommendations.
@@ -63,3 +63,9 @@ Run `bash scripts/test-ios.sh` on macOS with Xcode and at least one installed iP
 ### Refuel JSON restore
 
 In Sources → Privacy & data, restore a JSON archive exported by Refuel v1. Preview the measurement and journal-entry counts before importing. The archive is validated before any write; invalid or unsupported archives are rejected. The transaction inserts missing IDs only (existing local edits win), makes repeated restores idempotent, and preserves original source and measurement times. Apple Health anchors, device permissions and app preferences are intentionally not included. Restore accepts files up to 100 MB; retain the original export if a large archive cannot be restored. There is no cloud sync or automatic backup.
+
+### Cronometer Daily Nutrition CSV
+
+Cronometer's documented web Account Data → Export Data feature supports Daily Nutrition totals. Disable **Include diary group rows**; Refuel rejects duplicate calendar dates instead of guessing whether rows are totals or meal subgroups. See [Cronometer Account Settings](https://support.cronometer.com/hc/en-us/articles/360018760151-Account-Settings).
+
+Choose **Import Cronometer daily nutrition** in Sources. The adapter accepts a UTF-8 CSV with Date/Day (YYYY-MM-DD) and recognized, unit-labelled energy (kcal/kJ), protein, total carbohydrate, fat and fiber columns. Ambiguous duplicate columns are rejected; unknown columns and blanks are not inferred. Net carbohydrate and food-water mass are not treated as total carbohydrate or beverage intake. Supported data stays separate from Apple Health to avoid summing copies; imported values are recorded daily totals, not individual meals or proof that a day was fully logged. Repeated exports update changed totals for the same date and metric without duplicating them; absent cells leave previous observations unchanged. Day keys preserve calendar dates across timezones. This adapter is based on documented daily export behavior and synthetic headers, not yet verified against an actual user's export; if the headers differ, the app rejects unsupported layouts without guessing.

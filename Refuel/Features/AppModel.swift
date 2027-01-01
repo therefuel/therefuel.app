@@ -106,7 +106,9 @@ final class AppModel: ObservableObject {
 
     func importCSV(_ preview: CSVPreview) async {
         await run { repository in
-            let result = try await repository.applyImport(preview.records, source: "CSV", invalid: preview.invalid)
+            let result = try await repository.applyImport(preview.records,
+                source: preview.dailyNutrition ? "Cronometer Daily Nutrition" : "CSV",
+                invalid: preview.invalid, replaceDailyNutrition: preview.dailyNutrition)
             status = result.summary
         }
     }

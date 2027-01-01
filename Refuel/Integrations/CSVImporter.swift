@@ -18,6 +18,7 @@ struct CSVPreview: Identifiable, Sendable {
     var records: [Observation]
     var invalid: Int
     var rowCount: Int
+    var dailyNutrition: Bool = false
     var firstDate: Date? { records.map(\.date).min() }
     var lastDate: Date? { records.map(\.date).max() }
 }
@@ -95,5 +96,71 @@ enum CSVImporter {
 
     private static func digest(_ text: String) -> String {
         SHA256.hash(data: Data(text.utf8)).map { String(format: "%02x", $0) }.joined()
+    }
+}
+
+enum CronometerImportError: LocalizedError {
+    case columns, duplicateDate
+    var errorDescription: String? {
+        switch self {
+        case .columns: "No supported date and nutrient columns were found. Export Daily Nutrition with explicit units."
+        case .duplicateDate: "The file contains multiple rows for one date. Export Daily Nutrition with diary group rows disabled to avoid double-counting."
+        }
+    }
+}
+
+enum CronometerDailyImporter {
+    static let sourceID = "file:cronometer:daily"
+    // Only unambiguous, unit-labelled columns are accepted. Net carbs, diary
+    // groups, water from foods and unrecognized micronutrients are not inferred.
+    private static let aliases: [String: (Metric, Double)] = [
+        "energy (kcal)": (.energy, 1), "calories (kcal)": (.energy, 1),
+        "energy (kj)": (.energy, 1 / 4.184), "protein (g)": (.protein, 1),
+        "fiber (g)": (.fiber, 1), "fibre (g)": (.fiber, 1),
+        "dietary fiber (g)": (.fiber, 1), "dietary fibre (g)": (.fiber, 1),
+        "carbs (g)": (.carbohydrate, 1), "carbohydrates (g)": (.carbohydrate, 1),
+        "total carbs (g)": (.carbohydrate, 1), "total carbohydrates (g)": (.carbohydrate, 1),
+        "fat (g)": (.fat, 1), "total fat (g)": (.fat, 1)
+    ]
+
+    static func parse(_ data: Data, timeZone: TimeZone = .current) throws -> CSVPreview {
+        guard data.count <= 10_000_000 else { throw CSVError.tooLarge }
+        guard var text = String(data: data, encoding: .utf8) else { throw CSVError.encoding }
+        if text.hasPrefix("\u{FEFF}") { text.removeFirst() }
+        let rows = try CSVImporter.rows(text)
+        guard let header = rows.first else { throw CronometerImportError.columns }
+        let columns = header.map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+        let dateColumns = columns.indices.filter { ["date", "day"].contains(columns[$0]) }
+        guard dateColumns.count == 1, let dateIndex = dateColumns.first else { throw CronometerImportError.columns }
+        var mappings: [(Int, Metric, Double)] = []
+        var metrics = Set<Metric>()
+        for (index, name) in columns.enumerated() {
+            guard let (metric, factor) = aliases[name] else { continue }
+            // Ambiguous duplicate nutrient columns are rejected, not summed.
+            guard metrics.insert(metric).inserted else { throw CronometerImportError.columns }
+            mappings.append((index, metric, factor))
+        }
+        guard !mappings.isEmpty else { throw CronometerImportError.columns }
+        var seen = Set<String>()
+        var result: [Observation] = []
+        var invalid = 0
+        for row in rows.dropFirst() {
+            guard row.count == columns.count else { invalid += 1; continue }
+            let day = row[dateIndex].trimmingCharacters(in: .whitespacesAndNewlines)
+            guard let date = LocalDay.date(for: day, timeZone: timeZone) else { invalid += 1; continue }
+            guard seen.insert(day).inserted else { throw CronometerImportError.duplicateDate }
+            for (index, metric, factor) in mappings {
+                let cell = row[index].trimmingCharacters(in: .whitespacesAndNewlines)
+                if cell.isEmpty { continue } // absent is not zero
+                guard let number = Double(cell), metric.accepts(number * factor) else { invalid += 1; continue }
+                let item = Observation(id: "file:cronometer:daily:" + day + ":" + metric.rawValue,
+                    metric: metric, value: number * factor, unit: metric.unit, start: date.timeIntervalSince1970,
+                    end: nil, importedAt: Date().timeIntervalSince1970, sourceID: sourceID,
+                    sourceName: "Cronometer Daily Nutrition", origin: "file", timeZone: timeZone.identifier,
+                    note: nil, recordedDay: day)
+                if item.isValid { result.append(item) } else { invalid += 1 }
+            }
+        }
+        return CSVPreview(records: result, invalid: invalid, rowCount: rows.count - 1, dailyNutrition: true)
     }
 }
