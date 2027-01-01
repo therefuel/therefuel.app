@@ -4,8 +4,8 @@
 
 1. Review the stacked changes in dependency order. Ensure simulator checks pass on the full tip and each PR.
 2. Run the unsigned Release archive check using `bash scripts/archive-ios.sh` on macOS/Xcode. The GitHub Actions workflow also verifies the generic iOS Release build for relevant PRs without credentials. This confirms archive structure, bundle identity, HealthKit read-purpose text and presence of the privacy manifest, not signing or App Store acceptance.
-3. Confirm the final bundle identifier (proposed `app.therefuel.Refuel`), minimum OS (17), version and increasing build number. Use the Apple team associated with the app. Check Apple's current Xcode/SDK upload requirements before distributing.
-4. Run on a physical iPhone/iPad with HealthKit capability enabled before a beta upload.
+3. Confirm the registered bundle identifier (`app.therefuel.Refuel`), minimum OS (17), version and increasing build number. Use the Apple team associated with the app. Check Apple's current Xcode/SDK upload requirements before distributing.
+4. Run on a physical iPhone/iPad with HealthKit capability enabled before expanding beta testing. The first internal TestFlight installation enables this device acceptance step when a Mac is unavailable.
 
 ## Device acceptance
 
@@ -62,7 +62,7 @@ Under deployment branches and tags, select **Selected branches and tags** and ad
 
 ### 3. Configure an Apple team API key
 
-In [App Store Connect → Users and Access → Integrations](https://appstoreconnect.apple.com/access/integrations/api), use **Team Keys**, not an Individual Key (the latter cannot access provisioning endpoints). The account holder must already have API access or request it and review the terms. Generate a dedicated **Refuel CI** key with the Developer role initially, which can upload builds. Provisioning and cloud signing permissions may require an approved additional role or signing setup; investigate an actual authorization error instead of blindly granting Admin access. Team keys are usable across the apps on the team within their role, so this requires owner approval.
+In [App Store Connect → Users and Access → Integrations](https://appstoreconnect.apple.com/access/integrations/api), use **Team Keys**, not an Individual Key (the latter cannot access provisioning endpoints). The account holder must already have API access or request it and review the terms. For upload-only automation, use a dedicated minimally privileged Team Key. In the initial Refuel rollout a Developer key authenticated and produced a signed archive, but distribution failed with `Cloud signing permission error` and missing distribution profiles. For temporary automatic cloud signing, the owner approved a separate **Refuel TestFlight Signing** Team Key with the Admin role; this key subsequently passed the Linux credential preflight. Full distribution success must still be verified. Admin has broad team-wide access, not just access to Refuel; use it only in the restricted environment, revoke it when no longer needed, and prefer a dedicated distribution certificate/profile with a lower-privilege upload key for ongoing CI. Apple does not allow editing Team Key access level after creation; a role change requires a new key and matching private file.
 
 Download the private `.p8` file once to a trusted location. Record the Issuer ID and Key ID. Add these four **environment secrets** to the protected GitHub environment (not organization or repository-level secrets):
 
@@ -99,3 +99,81 @@ If Xcode reports "No Account for Team" or a missing provisioning profile, verify
 
 
 If a signing job is cancelled with no assigned runner or step logs, that job has not reached the Apple API. The Linux preflight still provides independent diagnostics. Both verification and signing use the standard macOS 26 hosted image. The publish script rejects an iOS SDK older than 26 and retains the environment and branch restrictions; a successful preflight does not prove that Apple permits distribution signing. Queue availability is not guaranteed.
+
+
+## Repeatable credential setup and recovery runbook
+
+### Known-good credential preflight (2027-01-01)
+
+The first successful check with the new Admin Team Key is [workflow run 53180978730, Linux job 164694089273](https://github.com/therefuel/therefuel.app/actions/runs/53180978730/job/164694089273). After correcting the stored PEM header/footer, the job reported:
+
+- Private key format accepted.
+- Private key passed OpenSSL validation.
+- Matching App Store Connect app record and registered bundle ID found.
+- Signing certificate read permission confirmed.
+- Apple credential preflight passed.
+
+This proves the submitted key is valid and can authenticate to the intended app; it does not prove distribution signing permission or prove that a build has reached TestFlight. Complete those checks and record the installable build before declaring the initial release successful.
+
+### Owner checklist (one-time, or when rotating keys)
+
+- [ ] Active Apple Developer membership; correct team selected in both Apple portals.
+- [ ] Explicit App ID `app.therefuel.Refuel` with HealthKit enabled and matching App Store Connect iOS record.
+- [ ] Team Key (not Individual Key) generated with intended role; original .p8 securely stored.
+- [ ] `internal-testflight` environment restricted to `beta/internal`; review/approval controls enabled where supported (verify actual settings, not just the workflow declaration).
+- [ ] All four environment secrets set; Team ID is the developer team identifier, Key ID belongs to the exact downloaded .p8, Issuer ID belongs to the same team.
+- [ ] Credential check green before retrying distribution; check matching commit and build number.
+- [ ] Signed archive and export/upload green, Apple processing complete, internal group assigned, app installed on device.
+
+### Preferred Mac/CLI method: no copy/paste of the private key
+
+Use an authenticated GitHub CLI with permission to manage the restricted environment. Use the original .p8 file—not a screenshot, filename or URL. Run these commands locally from a trusted terminal; do not run with shell tracing enabled.
+
+```bash
+# Replace this example path with the actual downloaded key file.
+key="$HOME/Downloads/AuthKey_EXAMPLE.p8"
+openssl pkey -in "$key" -noout &&
+gh secret set ASC_PRIVATE_KEY --app actions --env internal-testflight \
+  --repo therefuel/therefuel.app < "$key"
+```
+
+The direct stdin method avoids exposing the secret in shell history or corrupting PEM with clipboard formatting. Do not pass the private key in a command argument. See [GitHub CLI secret set](https://cli.github.com/manual/gh_secret_set). For a key rotation, also update `ASC_KEY_ID` to match the new file; the issuer and team IDs stay unchanged only if the team is unchanged. Verify/review the environment before storing an Admin key.
+
+### iPhone-only procedure
+
+1. In Files, duplicate your original .p8 if required to open it in a trusted text viewer, then rename the duplicate to .txt. Renaming does not change the contents.
+2. Copy the complete raw PEM, including both delimiters. In the secret editor, confirm the first and last lines are exactly `-----BEGIN PRIVATE KEY-----` and `-----END PRIVATE KEY-----` (five ASCII hyphens on each side; no quotes, smart punctuation or other text). The body between them must be the complete original Base64 payload. Do not type or alter the body.
+3. Save only to the `ASC_PRIVATE_KEY` environment secret. Do not paste the key into chat, a web converter, an issue, Notes synced to an untrusted account, or a screenshot. Clear the clipboard and remove unnecessary copies.
+4. An alternative is Base64 of the entire .p8 file, only if the Shortcut actually receives the selected **File** and not its Name. The encoded PEM starts with `LS0tLS1CRUdJTi`. The prefix check alone is not cryptographic validation.
+5. On rotation, update the matching Key ID as well. If the Linux preflight says the raw PEM or outer Base64 is invalid, check exact ASCII boundaries first instead of regenerating the key.
+
+### How to retry without guesswork
+
+Open [GitHub Actions](https://github.com/therefuel/therefuel.app/actions), select the latest reviewed `beta/internal` run, and inspect the job **Check Apple credentials on Linux**. After correcting a secret, rerun the failed job, or rerun failed jobs if verification also failed or was canceled. GitHub environment secrets are read when a job starts; the rerun can pick up updates without a new code commit. Do not re-run an old run if the release branch has advanced: the workflow checks the exact event SHA and rejects a moved branch. Do not rerun a queued/in-progress job.
+
+| Error or state | Meaning | Action |
+| --- | --- | --- |
+| Missing required environment secret | Secret unavailable to the job | Check environment name, secret name and branch access. |
+| Invalid signing identifiers | Team ID, Key ID or Issuer ID has the wrong shape | Compare against the corresponding Apple portal values; never print secret values. |
+| Input is neither raw PEM nor valid outer Base64 | Exact opening delimiter not recognized and outer Base64 decoding failed | Re-copy original file; correct literal ASCII header/footer; remove wrappers/quotes. |
+| PEM header/footer not detected | Decoded file is not complete PEM | Confirm entire file rather than filename or partial selection. |
+| PEM payload is not valid Base64 | Payload corrupted or incomplete | Re-copy original contents; do not manually repair key body. |
+| OpenSSL validation failed | PEM syntax was accepted but cryptographic key is invalid | Verify original downloaded key locally; do not disable validation. |
+| Apple HTTP 401 | Apple rejected authentication | Confirm Key ID, issuer, active key and matching .p8. |
+| Apple HTTP 403 | Key lacks endpoint authorization | Review Team Key role and account permissions; don't blindly escalate. |
+| No Account for Team | Wrong team or provisioning authorization | Compare Apple Membership Team ID to the correct team and ensure the app is registered on it. |
+| Cloud signing permission error / missing distribution profile after archive success | Distribution authorization or provisioning issue | Review cloud signing permissions or use dedicated distribution assets. A successful certificate read is not proof of signing permission. |
+| Job queued, canceled with no steps/logs | Runner allocation or deployment gating; no evidence of failure in the key | Check pending approvals and runner availability. Use Linux diagnostic job independently; don't rotate keys or repeatedly restart queued jobs. |
+| Upload succeeds | Build sent to Apple, not necessarily installable yet | Confirm processing, compliance answers and internal test group assignment in App Store Connect. |
+
+### Existing automation and guardrails
+
+- `scripts/materialize-asc-key.py` normalizes whitespace, validates Base64 and writes a mode-0600 temporary PEM. Diagnostic messages are fixed labels, never key material.
+- `scripts/check-asc-access.py` creates a short-lived JWT and reads only the matching Apple app record, registered bundle ID and certificate-list permission; it does not print tokens or response bodies.
+- `scripts/test-materialize-asc-key.py` and `scripts/test-check-asc-access.py` test synthetic inputs, no production credentials required.
+- `.github/workflows/testflight.yml` runs the Linux check and macOS verification separately, requiring both before signing; only the exact beta release branch can use the environment. `scripts/publish-testflight.sh` repeats validation, verifies HealthKit entitlement and requires internal-only export. No signing assets are exported as artifacts.
+- For future CI changes, run `bash -n scripts/publish-testflight.sh`, `python3 scripts/test-materialize-asc-key.py` and `python3 scripts/test-check-asc-access.py` before pushing a reviewed release. Keep signing secrets out of PR checks and never remove the internal-only export guard to work around an error.
+
+### After the first successful installation
+
+Record the successful workflow run, build number, Apple processing state and iPhone/iPad smoke-test results without including any health data. Revoke temporary broad-access credentials once they are no longer required, and plan a least-privilege distribution certificate/profile workflow for routine releases.
