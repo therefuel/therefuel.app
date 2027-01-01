@@ -13,8 +13,7 @@ on:
       - scripts/check-asc-access.py
       - scripts/test-check-asc-access.py
       - scripts/test-materialize-asc-key.py
-      - scripts/setup-asc.py
-      - scripts/test-setup-asc.py
+      - 'tools/asc-setup/**'
   workflow_dispatch:
 
 permissions:
@@ -72,7 +71,7 @@ jobs:
           bash -n scripts/publish-testflight.sh
           python3 scripts/test-materialize-asc-key.py
           python3 scripts/test-check-asc-access.py
-          python3 scripts/test-setup-asc.py
+          node --test tools/asc-setup/setup.test.mjs
 
   credentials:
     name: Check Apple credentials on Linux

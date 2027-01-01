@@ -127,22 +127,7 @@ This proves the submitted key is valid and can authenticate to the intended app;
 
 ### Portable setup tool (any iOS app and GitHub repository)
 
-`scripts/setup-asc.py` is a standalone Python 3.9+ utility. It can be copied into another project or run from any working directory without a Refuel checkout. It requires OpenSSL and, only when writing secrets, an authenticated GitHub CLI. It has no project-specific constants and defaults to read-only Apple access checks.
-
-```bash
-python3 setup-asc.py \
-  --bundle-id com.example.app \
-  --team-id YOURTEAMID \
-  --key-id KEYID12345 \
-  --issuer-id 00000000-0000-4000-8000-000000000000 \
-  --key-file /secure/path/to/AuthKey.p8
-```
-
-Replace the example identifiers with the actual values (Team ID and Key ID must each be ten uppercase letters/digits). The private key is read from the local file, not pasted into arguments. The utility normalizes PEM, validates it with OpenSSL, authenticates against Apple's API and checks the requested bundle ID and certificate-read access. No GitHub settings or secrets are changed by default. The preflight cannot prove the supplied team ID belongs to the API key or that the API key can distribution-sign; Xcode still verifies those.
-
-To also configure GitHub, add `--repo owner/repository --environment internal-testflight --release-branch beta/internal --apply` to that command, using your own target names. The tool checks that the existing GitHub.com environment permits exactly the specified branch (no tags/wildcards) and has required reviewers before writing anything. It writes the four standard secret names using `gh secret set` via stdin, without printing secret values. It does not create environments, weaken protection settings, change repo files or trigger a build. If a secret write fails, the earlier writes may already have succeeded; correct the issue and rerun all four before deploying. Check reviewer/self-review and admin bypass settings separately. Projects without the requisite protection controls can still use check-only mode.
-
-Run the credential-free suite with `python3 scripts/test-setup-asc.py`. Tests use a temporary synthetic key and mocked Apple/GitHub calls; the optional real `--apply` path must be run by an authorized owner and verified against their environment.
+The standalone Node utility lives in [tools/asc-setup](../tools/asc-setup/README.md). Copy that folder anywhere; no Python, external OpenSSL, npm dependencies, or Refuel checkout is required. Node 22+ is required (GitHub CLI only for optional secret writes). Run `node setup.mjs --help` from that folder. The utility defaults to read-only Apple credential checks, accepts the bundle ID, developer Team ID, key ID, issuer ID and key path as explicit parameters, and can optionally write the four standard secrets to a protected GitHub environment with `--apply` and explicit repository/environment/release-branch parameters. See its README for full usage, protections and tests.
 
 ### Preferred Mac/CLI method: no copy/paste of the private key
 
