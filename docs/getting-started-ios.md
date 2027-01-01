@@ -95,3 +95,7 @@ Today prioritizes protein and fiber, then energy, carbohydrate, fat and water. S
 ### Custom research comparison
 
 Trends → Compare custom periods opens an exploratory comparison for one metric, one source, and one granularity. Choose 3/7/14/30-day windows ending on different dates; non-overlap and full containment in the loaded 90-day lookback are validated. An adjacent-window shortcut resets both dates. The view shows each range's recorded-day mean, coverage, samples and journal context (including overlapping intervals). This is exploratory and not a saved experiment protocol, predictive model, medication comparison tool or causal analysis.
+
+### Dashboard navigation and accessibility
+
+Use previous/next day, the date picker or Today to move the dashboard. The header shows recorded metrics, source and journal counts, not a score. Quick entry controls remain separate; entries default to the actual current time, and the editor allows an earlier date. The app uses adaptive brand colors, larger day-navigation targets, and stacked measurement and nutrition layouts at accessibility text sizes. The app icon remains the supplied Refuel mark. Physical-device visual and VoiceOver acceptance remain to be performed.
