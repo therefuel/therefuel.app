@@ -131,6 +131,34 @@ actor Repository {
         }
     }
 
+    // Insert-only restore: current local edits always win. HealthKit anchors are
+    // device-specific and are deliberately neither exported nor restored.
+    func restore(_ bundle: ExportBundle) throws -> RestoreResult {
+        try BackupPreview.validate(bundle)
+        return try db.write { db in
+            var result = RestoreResult()
+            for record in bundle.observations {
+                if try Observation.fetchOne(db, key: record.id) != nil {
+                    result.existingIDsSkipped += 1
+                } else {
+                    try record.insert(db)
+                    result.observationsAdded += 1
+                }
+            }
+            for event in bundle.events {
+                if try JournalEvent.fetchOne(db, key: event.id) != nil {
+                    result.existingIDsSkipped += 1
+                } else {
+                    try event.insert(db)
+                    result.eventsAdded += 1
+                }
+            }
+            try ImportReport(source: "Refuel JSON", inserted: result.observationsAdded + result.eventsAdded,
+                             duplicates: result.existingIDsSkipped).insert(db)
+            return result
+        }
+    }
+
     func deleteImported(kind: String) throws {
         guard ["healthkit", "file"].contains(kind) else { throw RepositoryError.invalidRecord }
         try db.write { db in

@@ -111,6 +111,13 @@ final class AppModel: ObservableObject {
         }
     }
 
+    func restoreBackup(_ preview: BackupPreview) async {
+        await run { repository in
+            let result = try await repository.restore(preview.bundle)
+            status = result.description
+        }
+    }
+
     func deleteImported(_ kind: String) async {
         await run { repository in
             try await repository.deleteImported(kind: kind)
