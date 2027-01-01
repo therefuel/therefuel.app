@@ -71,15 +71,78 @@ jobs:
           python3 scripts/test-materialize-asc-key.py
           python3 scripts/test-check-asc-access.py
 
+  credentials:
+    name: Check Apple credentials on Linux
+    if: github.repository == 'therefuel/therefuel.app' && github.ref == 'refs/heads/beta/internal' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    # Same environment and release-only guard as the signing job. No secrets on PRs.
+    environment: internal-testflight
+    steps:
+      - name: Determine repository object format
+        id: repo-format
+        env:
+          EXPECTED_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          case "${#EXPECTED_SHA}" in
+            40) echo "format=sha1" >> "$GITHUB_OUTPUT" ;;
+            64) echo "format=sha256" >> "$GITHUB_OUTPUT" ;;
+            *) echo "Unknown Git object format." >&2; exit 1 ;;
+          esac
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        env:
+          GIT_DEFAULT_HASH: ${{ steps.repo-format.outputs.format }}
+        with:
+          ref: ${{ github.ref }}
+          persist-credentials: false
+      - name: Verify the revision approved for release
+        env:
+          EXPECTED_SHA: ${{ github.sha }}
+        run: |
+          actual="$(git rev-parse HEAD)"
+          [[ "$actual" == "$EXPECTED_SHA" ]] || { echo "Release branch moved; approve a new deployment." >&2; exit 1; }
+      - name: Validate key format and read-only Apple API access
+        env:
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          set +x
+          for name in APPLE_TEAM_ID ASC_KEY_ID ASC_ISSUER_ID ASC_PRIVATE_KEY; do
+            if [[ -z "${!name:-}" ]]; then
+              echo "Missing required environment secret: $name" >&2
+              exit 1
+            fi
+          done
+          if ! [[ "$APPLE_TEAM_ID" =~ ^[A-Z0-9]{10}$ && "$ASC_KEY_ID" =~ ^[A-Z0-9]{10}$ &&
+                  "$ASC_ISSUER_ID" =~ ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$ ]]; then
+            echo "Invalid signing identifiers. Verify the identifiers without printing secrets." >&2
+            exit 1
+          fi
+          umask 077
+          work="$(mktemp -d "$RUNNER_TEMP/refuel-asc-preflight.XXXXXX")"
+          trap 'rm -rf "$work"' EXIT
+          trap 'exit 130' INT
+          trap 'exit 143' TERM
+          key="$work/AuthKey.p8"
+          python3 scripts/materialize-asc-key.py "$key"
+          unset ASC_PRIVATE_KEY
+          echo "Private key format accepted."
+          if ! openssl pkey -in "$key" -noout >/dev/null 2>&1; then
+            echo "Private key payload failed OpenSSL validation." >&2
+            exit 1
+          fi
+          echo "Private key passed OpenSSL validation."
+          python3 scripts/check-asc-access.py "$key"
+          echo "Apple credential preflight passed (read-only checks)."
+
   publish:
     name: Sign and upload internal-only beta
     if: github.repository == 'therefuel/therefuel.app' && github.ref == 'refs/heads/beta/internal' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
-    needs: verify
-    # Use the alternate standard macOS image after macOS 26 runner queue cancellations.
-    # Its default Xcode is older, so explicitly select a supported iOS 26 SDK.
-    runs-on: macos-15
-    env:
-      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+    needs: [verify, credentials]
+    runs-on: macos-26
     timeout-minutes: 45
     # The repository owner must create this environment, limit it to
     # beta/internal, require their approval, and store credentials HERE.
