@@ -10,6 +10,8 @@ on:
       - .github/workflows/testflight.yml
       - scripts/publish-testflight.sh
       - scripts/materialize-asc-key.py
+      - scripts/check-asc-access.py
+      - scripts/test-check-asc-access.py
       - scripts/test-materialize-asc-key.py
   workflow_dispatch:
 
@@ -67,6 +69,7 @@ jobs:
         run: |
           bash -n scripts/publish-testflight.sh
           python3 scripts/test-materialize-asc-key.py
+          python3 scripts/test-check-asc-access.py
 
   publish:
     name: Sign and upload internal-only beta

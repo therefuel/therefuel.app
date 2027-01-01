@@ -48,6 +48,9 @@ if ! openssl pkey -in "$key" -noout >/dev/null 2>&1; then
   exit 1
 fi
 
+# Verify read-only API access before trying to create a signed archive.
+python3 scripts/check-asc-access.py "$key"
+
 options="$work/ExportOptions.plist"
 python3 - "$options" "$APPLE_TEAM_ID" <<'PY'
 import plistlib
