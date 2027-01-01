@@ -33,7 +33,7 @@ Start here:
 
 ## Current status
 
-This repository currently contains the product and technical specification. Implementation decisions that remain open are recorded in the decision record. Vendor integrations must be verified against current official documentation and actual device behavior before being treated as supported.
+The first native iOS implementation (0.1.0) lives in `Refuel.xcodeproj`. See the [iOS getting-started guide](docs/getting-started-ios.md) for setup, test commands, privacy choices, and prototype limitations. Implementation decisions that remain open are recorded in the decision record. Vendor integrations must be verified against current official documentation and actual device behavior before being treated as supported.
 
 ## Safety and privacy
 

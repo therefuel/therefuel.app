@@ -1,0 +1,260 @@
+import SwiftUI
+import UniformTypeIdentifiers
+
+struct JSONFile: FileDocument {
+    static let readableContentTypes: [UTType] = [.json]
+    var data: Data
+    init(data: Data) { self.data = data }
+    init(configuration: ReadConfiguration) throws {
+        guard let data = configuration.file.regularFileContents else { throw CocoaError(.fileReadCorruptFile) }
+        self.data = data
+    }
+    func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper { FileWrapper(regularFileWithContents: data) }
+}
+
+enum DeletionScope: String {
+    case healthkit, file, all
+    var message: String {
+        switch self {
+        case .healthkit: "Remove all Apple Health copies and import checkpoints from Refuel? This does not delete Apple Health records."
+        case .file: "Remove every imported CSV measurement from Refuel? Manual and Apple Health records are kept."
+        case .all: "Permanently remove all local observations, journal entries and import history from Refuel? Export first if you need a copy."
+        }
+    }
+}
+
+struct SourcesView: View {
+    @EnvironmentObject var model: AppModel
+    @State private var chooseHealth = false
+    @State private var importFile = false
+    @State private var preview: CSVPreview?
+    @State private var exportFile = false
+    @State private var document: JSONFile?
+    @State private var deleteScope: DeletionScope = .all
+    @State private var confirmDelete = false
+    @State private var confirmExport = false
+    @State private var parsing = false
+
+    var body: some View {
+        ScreenLayout {
+            Panel {
+                SectionHeading(title: "Apple Health", icon: "heart.text.square")
+                Label(model.healthEnabled ? "Read access requested" : "Not connected", systemImage: model.healthEnabled ? "link" : "link.badge.plus")
+                    .font(.subheadline.weight(.medium))
+                Text("Refuel reads only the measurement types you select. Data from other apps appears here only if they share supported samples with Apple Health.")
+                    .font(.footnote).foregroundStyle(.secondary)
+                if !HealthKitImporter.available {
+                    EmptyNote(title: "Unavailable on this device", message: "You can still enter and import data manually.")
+                } else {
+                    Button { chooseHealth = true } label: { Label(model.healthEnabled ? "Manage read types" : "Choose read types", systemImage: "heart") }
+                        .buttonStyle(.borderedProminent)
+                    if model.healthEnabled {
+                        Button { Task { await model.syncHealth() } } label: { Label("Sync now", systemImage: "arrow.clockwise") }
+                            .buttonStyle(.bordered)
+                        Button("Disconnect Refuel reads") {
+                            model.healthEnabled = false
+                            model.status = "Disconnected in Refuel. Manage system read permission in Apple Health."
+                        }.font(.subheadline)
+                    }
+                    Text("Sync runs when requested. Read permissions can be managed in Apple Health; an empty query is not proof that permission was denied.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            Panel {
+                SectionHeading(title: "File imports", icon: "doc.badge.plus")
+                Text("Import Refuel-format measurement CSVs with a preview and duplicate detection.")
+                    .font(.footnote).foregroundStyle(.secondary)
+                Button { importFile = true } label: { Label("Choose CSV file", systemImage: "folder") }.buttonStyle(.borderedProminent)
+                DisclosureGroup("CSV format") {
+                    Text("metric,value,unit,timestamp,source,external_id").font(.system(.caption, design: .monospaced)).textSelection(.enabled)
+                    Text("Use a metric key and its canonical unit, an ISO 8601 timestamp with offset, and a consistent source label. An external ID is optional.")
+                        .font(.caption).foregroundStyle(.secondary)
+                    Text("Example: protein,42,g,2026-01-01T12:30:00Z,Example,meal-1")
+                        .font(.system(.caption, design: .monospaced)).textSelection(.enabled)
+                    ForEach(Metric.allCases) { metric in
+                        Text("\(metric.rawValue) · \(metric.unit)").font(.caption).textSelection(.enabled)
+                    }
+                    Text("Vendor-specific Cronometer export conversion is not yet implemented.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }.font(.subheadline)
+            }
+            Panel {
+                SectionHeading(title: "Other data sources", icon: "square.stack.3d.up")
+                vendor("Stelo", "Glucose via Apple Health if shared")
+                vendor("Hume", "Body measurements via Apple Health if shared")
+                vendor("Oura", "Supported Apple Health samples only")
+                vendor("Cronometer", "Refuel-format CSV conversion or Apple Health if shared")
+                vendor("Lumen", "Manual Lumen reading in Today")
+                Text("Direct vendor APIs are not connected in this build. Availability is not guaranteed by Refuel.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            if model.busy || parsing {
+                ProgressView(model.busy ? "Working on local records…" : "Reading CSV…")
+            }
+            if let status = model.status {
+                Panel {
+                    SectionHeading(title: "Last operation", icon: "info.circle")
+                    Text(status).font(.footnote).textSelection(.enabled)
+                }
+            }
+            Panel {
+                SectionHeading(title: "Import history", icon: "clock.arrow.circlepath")
+                if model.reports.isEmpty {
+                    EmptyNote(title: "No completed imports", message: "Completed batches and record counts will appear here.")
+                }
+                ForEach(model.reports.prefix(15)) { report in
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack {
+                            Text(report.source).font(.subheadline.weight(.semibold))
+                            Spacer()
+                            Text(Date(timeIntervalSince1970: report.completedAt).formatted(date: .abbreviated, time: .shortened))
+                                .font(.caption2).foregroundStyle(.secondary)
+                        }
+                        Text(report.summary).font(.caption).foregroundStyle(.secondary)
+                    }
+                    Divider()
+                }
+            }
+            Panel {
+                SectionHeading(title: "Privacy & data", icon: "lock.shield")
+                Text("No Refuel account, backend, analytics SDK or cloud sync. The database uses iOS file protection and is excluded from device backups. Export to keep a copy; exported files may not have the same protection.")
+                    .font(.footnote).foregroundStyle(.secondary)
+                Button { confirmExport = true } label: { Label("Export local records (JSON)", systemImage: "square.and.arrow.up") }
+                    .buttonStyle(.bordered)
+                Divider()
+                Button("Delete Apple Health copies", role: .destructive) { requestDelete(.healthkit) }
+                Button("Delete CSV imports", role: .destructive) { requestDelete(.file) }
+                Button("Erase all local data", role: .destructive) { requestDelete(.all) }
+            }
+        }
+        .navigationTitle("Sources")
+        .disabled(model.busy || parsing)
+        .sheet(isPresented: $chooseHealth) { HealthPermissionView() }
+        .sheet(item: $preview) { item in
+            NavigationStack {
+                Form {
+                    Section("Import preview") {
+                        LabeledContent("Rows", value: String(item.rowCount))
+                        LabeledContent("Valid candidates", value: String(item.records.count))
+                        LabeledContent("Invalid rows (skipped)", value: String(item.invalid))
+                        if let first = item.firstDate, let last = item.lastDate {
+                            Text("\(first.formatted(date: .abbreviated, time: .omitted)) – \(last.formatted(date: .abbreviated, time: .omitted))")
+                        }
+                        Text("Existing matching IDs will be skipped. No records are saved until you confirm.").font(.footnote)
+                    }
+                    Section("Sources") {
+                        ForEach(Array(Set(item.records.map(\.sourceName))).sorted(), id: \.self) { Text($0) }
+                    }
+                }
+                .navigationTitle("Review CSV")
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) { Button("Cancel") { preview = nil } }
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Import") {
+                            preview = nil
+                            Task { await model.importCSV(item) }
+                        }.disabled(item.records.isEmpty)
+                    }
+                }
+            }
+        }
+        .fileImporter(isPresented: $importFile, allowedContentTypes: [.commaSeparatedText]) { result in
+            switch result {
+            case let .success(url):
+                parsing = true
+                Task {
+                    defer { parsing = false }
+                    do {
+                        let candidate = try await Task.detached(priority: .userInitiated) {
+                            let accessing = url.startAccessingSecurityScopedResource()
+                            defer { if accessing { url.stopAccessingSecurityScopedResource() } }
+                            let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
+                            guard size <= 10_000_000 else { throw CSVError.tooLarge }
+                            return try CSVImporter.parse(Data(contentsOf: url))
+                        }.value
+                        preview = candidate
+                    } catch let error as CSVError { model.error = error.localizedDescription }
+                    catch { model.error = "Could not read the selected file." }
+                }
+            case .failure: model.error = "No CSV file was imported."
+            }
+        }
+        .confirmationDialog("Export your records?", isPresented: $confirmExport, titleVisibility: .visible) {
+            Button("Prepare JSON export") {
+                Task {
+                    if let data = await model.exportData() {
+                        document = JSONFile(data: data)
+                        exportFile = true
+                    }
+                }
+            }
+        } message: { Text("The file contains sensitive health observations and journal notes. Choose a trusted destination.") }
+        .fileExporter(isPresented: $exportFile, document: document, contentType: .json, defaultFilename: "refuel-export") { result in
+            document = nil
+            switch result {
+            case .success: model.status = "Export written to your chosen location."
+            case .failure: model.error = "Export did not complete."
+            }
+        }
+        .confirmationDialog("Delete local data?", isPresented: $confirmDelete, titleVisibility: .visible) {
+            Button("Delete", role: .destructive) {
+                let scope = deleteScope
+                Task {
+                    if scope == .all { await model.erase() }
+                    else { await model.deleteImported(scope.rawValue) }
+                }
+            }
+        } message: { Text(deleteScope.message) }
+    }
+
+    private func requestDelete(_ scope: DeletionScope) { deleteScope = scope; confirmDelete = true }
+    private func vendor(_ title: String, _ subtitle: String) -> some View {
+        HStack {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(title).font(.subheadline.weight(.semibold))
+                Text(subtitle).font(.caption).foregroundStyle(.secondary)
+            }
+            Spacer()
+        }
+    }
+}
+
+struct HealthPermissionView: View {
+    @EnvironmentObject var model: AppModel
+    @Environment(\.dismiss) private var dismiss
+    @State private var selected: Set<Metric> = []
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    Text("Choose the data you want Refuel to read. Nothing is written back to Apple Health or sent to a Refuel server.")
+                        .font(.subheadline)
+                }
+                ForEach(Domain.allCases) { domain in
+                    Section(domain.rawValue) {
+                        ForEach(HealthKitImporter.supported.filter { $0.domain == domain }) { metric in
+                            Toggle(metric.title, isOn: Binding(get: { selected.contains(metric) }, set: {
+                                if $0 { selected.insert(metric) } else { selected.remove(metric) }
+                            }))
+                        }
+                    }
+                }
+                Section { Text("Apple Health controls actual permission. Deselecting a type stops future reads; existing imported records remain until deleted.").font(.footnote) }
+            }
+            .navigationTitle("Apple Health reads")
+            .navigationBarTitleDisplayMode(.inline)
+            .onAppear { selected = model.healthMetrics }
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Continue") {
+                        model.healthMetrics = selected
+                        dismiss()
+                        Task { await model.connectHealth() }
+                    }.disabled(selected.isEmpty)
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,142 @@
+import Foundation
+import SwiftUI
+
+@MainActor
+final class AppModel: ObservableObject {
+    @Published var observations: [Observation] = []
+    @Published var events: [JournalEvent] = []
+    @Published var reports: [ImportReport] = []
+    @Published var day = Calendar.current.startOfDay(for: Date())
+    @Published var busy = false
+    @Published var ready = false
+    @Published var error: String?
+    @Published var status: String?
+    @Published var healthMetrics: Set<Metric> = [] {
+        didSet { UserDefaults.standard.set(healthMetrics.map(\.rawValue).sorted(), forKey: "healthMetrics") }
+    }
+    @Published var healthEnabled = false {
+        didSet { UserDefaults.standard.set(healthEnabled, forKey: "healthEnabled") }
+    }
+    private var repository: Repository?
+    private let health = HealthKitImporter()
+
+    init() {
+        healthMetrics = Set((UserDefaults.standard.stringArray(forKey: "healthMetrics") ?? []).compactMap(Metric.init(rawValue:)))
+        healthEnabled = UserDefaults.standard.bool(forKey: "healthEnabled")
+    }
+
+    func start() async {
+        guard repository == nil else { return }
+        busy = true
+        defer { busy = false }
+        do {
+            // Opening/migrating the store must not block the UI.
+            repository = try await Task.detached(priority: .userInitiated) { try Repository() }.value
+            try await refresh()
+            ready = true
+        } catch { repository = nil; self.error = "Could not open the local database. No existing records were removed. Retry from the welcome screen." }
+    }
+
+    func refresh() async throws {
+        guard let repository else { return }
+        let calendar = Calendar.current
+        let start = calendar.date(byAdding: .day, value: -89, to: day)!
+        let end = calendar.date(byAdding: .day, value: 1, to: day)!
+        observations = try await repository.observations(from: start, to: end)
+        events = try await repository.events(from: start, to: end)
+        reports = try await repository.reports()
+    }
+
+    var today: [Observation] { observations.filter { Calendar.current.isDate($0.groupingDate, inSameDayAs: day) } }
+    var todayEvents: [JournalEvent] {
+        let end = Calendar.current.date(byAdding: .day, value: 1, to: day)!
+        return events.filter { $0.date < end && ($0.date >= day || ($0.endDate ?? .distantPast) > day) }
+    }
+
+    func selectDay(_ date: Date) async {
+        guard !busy else { return }
+        day = Calendar.current.startOfDay(for: date)
+        await run { _ in }
+    }
+
+    private func run(_ work: (Repository) async throws -> Void) async {
+        guard let repository, !busy else { return }
+        busy = true
+        defer { busy = false }
+        do { try await work(repository); try await refresh() }
+        catch { self.error = "The operation could not be completed. Your existing records are preserved; please retry." }
+    }
+
+    func save(_ record: Observation) async -> Bool {
+        guard let repository, !busy else { return false }
+        busy = true
+        defer { busy = false }
+        do { try await repository.save(record); try await refresh(); return true }
+        catch { self.error = "Could not save the observation. Check the value and try again."; return false }
+    }
+
+    func save(_ event: JournalEvent) async -> Bool {
+        guard let repository, !busy else { return false }
+        busy = true
+        defer { busy = false }
+        do { try await repository.save(event); try await refresh(); return true }
+        catch { self.error = "Could not save the journal entry."; return false }
+    }
+
+    func deleteObservation(_ id: String) async { await run { try await $0.deleteManual(id: id) } }
+    func deleteEvent(_ id: String) async { await run { try await $0.deleteEvent(id: id) } }
+
+    func connectHealth() async {
+        guard !healthMetrics.isEmpty else { error = "Choose at least one measurement type."; return }
+        await run { repository in
+            try await health.requestReadAccess(metrics: healthMetrics)
+            healthEnabled = true // Permission prompt finished; not proof of read permission.
+            let result = try await health.sync(metrics: healthMetrics, repository: repository)
+            status = result.description
+        }
+    }
+
+    func syncHealth() async {
+        guard healthEnabled, !healthMetrics.isEmpty else { return }
+        await run { repository in
+            let result = try await health.sync(metrics: healthMetrics, repository: repository)
+            status = result.description
+        }
+    }
+
+    func importCSV(_ preview: CSVPreview) async {
+        await run { repository in
+            let result = try await repository.applyImport(preview.records, source: "CSV", invalid: preview.invalid)
+            status = result.summary
+        }
+    }
+
+    func deleteImported(_ kind: String) async {
+        await run { repository in
+            try await repository.deleteImported(kind: kind)
+            if kind == "healthkit" { healthEnabled = false }
+        }
+    }
+
+    func erase() async {
+        await run { repository in
+            try await repository.eraseAll()
+            healthEnabled = false
+            healthMetrics = []
+            status = nil
+        }
+    }
+
+    func exportData() async -> Data? {
+        guard let repository, !busy else { return nil }
+        busy = true
+        defer { busy = false }
+        do {
+            let bundle = try await repository.export()
+            let encoder = JSONEncoder()
+            encoder.dateEncodingStrategy = .iso8601
+            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+            return try encoder.encode(bundle)
+        } catch { self.error = "Could not prepare the export."; return nil }
+    }
+}
