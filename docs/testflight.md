@@ -96,3 +96,6 @@ Official references:
 ### Signing diagnostics
 
 If Xcode reports "No Account for Team" or a missing provisioning profile, verify that APPLE_TEAM_ID is the actual Team ID under Apple Developer Membership and all ASC identifiers/key come from the same active team key. The publishing script performs read-only authenticated checks for the registered App Store Connect record, explicit bundle identifier, and certificate-list permission before archiving. A successful read does not establish permission to create certificates or sign. HTTP 401 suggests an invalid or mismatched credential; HTTP 403 indicates a permission/access problem. No tokens, response bodies or actual certificate assets are printed. If provisioning still fails despite successful checks, review Apple cloud-signing permissions or use a dedicated distribution signing asset; do not blindly increase key permissions.
+
+
+If a signing job is cancelled with no assigned runner or step logs, it has not reached the Apple API. The release job uses the alternate standard macOS 15 hosted image with Xcode 26.3 explicitly selected; the independent verification job stays on macOS 26. The publish script still rejects an iOS SDK older than 26 and keeps all existing environment and branch restrictions. Queue availability is not guaranteed.

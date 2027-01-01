@@ -75,7 +75,11 @@ jobs:
     name: Sign and upload internal-only beta
     if: github.repository == 'therefuel/therefuel.app' && github.ref == 'refs/heads/beta/internal' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     needs: verify
-    runs-on: macos-26
+    # Use the alternate standard macOS image after macOS 26 runner queue cancellations.
+    # Its default Xcode is older, so explicitly select a supported iOS 26 SDK.
+    runs-on: macos-15
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
     timeout-minutes: 45
     # The repository owner must create this environment, limit it to
     # beta/internal, require their approval, and store credentials HERE.
