@@ -185,3 +185,66 @@ struct ExportBundle: Codable, Sendable {
     var events: [JournalEvent]
 }
 
+
+// Refuel JSON v1 is a portable record archive, not a copy of the SQLite store.
+// Importing never transfers permissions, checkpoints, preferences or credentials.
+enum BackupError: LocalizedError {
+    case tooLarge, malformed, unsupportedVersion, invalidRecord
+
+    var errorDescription: String? {
+        switch self {
+        case .tooLarge: "Choose a Refuel JSON archive no larger than 100 MB."
+        case .malformed: "This file is not a readable Refuel JSON archive."
+        case .unsupportedVersion: "This archive version is not supported by this version of Refuel."
+        case .invalidRecord: "This archive contains invalid records. Nothing was imported."
+        }
+    }
+}
+
+struct BackupPreview: Identifiable, Sendable {
+    static let maximumBytes = 100_000_000
+    let id = UUID()
+    let bundle: ExportBundle
+    var sourceNames: [String] { Set(bundle.observations.map(\.sourceName)).sorted() }
+
+    static func parse(_ data: Data) throws -> BackupPreview {
+        guard data.count <= maximumBytes else { throw BackupError.tooLarge }
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        // Check the envelope first so a future schema is reported accurately.
+        struct Envelope: Decodable { let formatVersion: Int }
+        guard let header = try? decoder.decode(Envelope.self, from: data) else { throw BackupError.malformed }
+        guard header.formatVersion == 1 else { throw BackupError.unsupportedVersion }
+        guard let bundle = try? decoder.decode(ExportBundle.self, from: data) else { throw BackupError.malformed }
+        try validate(bundle)
+        return BackupPreview(bundle: bundle)
+    }
+
+    static func validate(_ bundle: ExportBundle) throws {
+        guard bundle.formatVersion == 1 else { throw BackupError.unsupportedVersion }
+        guard bundle.exportedAt.timeIntervalSince1970.isFinite else { throw BackupError.invalidRecord }
+        for record in bundle.observations {
+            guard record.isValid else { throw BackupError.invalidRecord }
+            switch record.origin {
+            case "manual":
+                guard record.sourceID == "manual" else { throw BackupError.invalidRecord }
+            case "file":
+                guard record.id.hasPrefix("file:"), record.sourceID.hasPrefix("file:") else { throw BackupError.invalidRecord }
+            case "healthkit":
+                guard record.id.hasPrefix("hk:"), record.sourceID.hasPrefix("hk:") else { throw BackupError.invalidRecord }
+            default: throw BackupError.invalidRecord
+            }
+        }
+        guard bundle.events.allSatisfy({ $0.isValid && !$0.id.isEmpty }) else { throw BackupError.invalidRecord }
+    }
+}
+
+struct RestoreResult: Sendable {
+    var observationsAdded = 0
+    var eventsAdded = 0
+    var existingIDsSkipped = 0
+
+    var description: String {
+        "\(observationsAdded) measurements restored · \(eventsAdded) journal entries restored · \(existingIDsSkipped) existing IDs skipped"
+    }
+}

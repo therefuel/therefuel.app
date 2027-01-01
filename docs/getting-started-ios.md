@@ -16,7 +16,7 @@ This first implementation slice is a native app, not a web dashboard or a server
 - Trends: 7/30/90-day source-filtered charts, measured glucose points, daily summaries, coverage counts, 7/30-day period comparisons, recent readings. Missing days remain missing.
 - Journal: manual measurements and notes, meal/workout/medication/symptom/fasting events, editing and confirmed deletion.
 - Sources: per-type Apple Health read request, foreground anchored queries, duplicate handling and deletion processing, file preview and import, import history, group deletion, JSON export, erase all.
-- Local storage: GRDB migrations and actor-owned SQLite queue, transactionally committed import changes and anchors, iOS file protection, excluded from backups. Export before uninstalling. No backup restoration yet.
+- Local storage: GRDB migrations and actor-owned SQLite queue, transactionally committed import changes and anchors, iOS file protection, excluded from backups. Export before uninstalling. User-initiated JSON restore is available.
 - Branding: the existing Refuel R mark is included as an opaque 1024×1024 app icon.
 
 ## CSV exchange format
@@ -40,9 +40,9 @@ Run `bash scripts/test-ios.sh` on macOS with Xcode and at least one installed iP
 - Xcode compilation/simulator tests are required before release. The initial Linux workspace cannot run the Apple SDK.
 - HealthKit supports selected read-only quantity samples and sleep stages, but vendor write support is not verified on a real device. No direct Oura, Hume, Stelo, Cronometer or Lumen API claims. See [integration spec](spec/integrations.md).
 - HealthKit sync is foreground and bounded; repeat Sync now to continue long histories. No background delivery or automatic refresh. Disconnect stops app reads, not system permissions. Existing cached records remain until deleted. Revocations are not detectable from empty reads.
-- The app loads a 90-day window ending on the selected day; the database/export retains all imported history. Imported file edits, full JSON restore, multi-source normalization/prioritization, individual source deletion, richer event overlays and experiments remain follow-up work.
+- The app loads a 90-day window ending on the selected day; the database/export retains all imported history. Imported file edits, multi-source normalization/prioritization, individual source deletion, richer event overlays and experiments remain follow-up work.
 - Canonical display units are currently fixed (kg, mg/dL, g, mL, etc.). Sleep intervals group by ending date; totals are per source and can have incomplete/overlapping samples. No clinical thresholds, fasting targets, dietary goals or medication recommendations.
-- JSON exports are user-directed and include record provenance, not tokens; export restoration is not yet implemented. File protection does not protect data after it is exported. Storage is excluded from backups, allowing data loss on uninstall or device loss.
+- JSON exports are user-directed and include record provenance, not tokens; restore is insert-only and limited to v1 archives. File protection does not protect data after it is exported. Storage is excluded from backups, allowing data loss on uninstall or device loss.
 - No TestFlight signing, distribution or on-device verification yet.
 
 ## Technical references
@@ -57,5 +57,9 @@ Run `bash scripts/test-ios.sh` on macOS with Xcode and at least one installed iP
 
 - Deployment target iOS/iPadOS 17 and Swift 5 language mode with Xcode 16+ were chosen to support modern native components and GRDB 7.5.0.
 - Bundle identity is provisional until the developer account is configured.
-- No backup by default; explicit export is available but a restore flow is a priority follow-up.
+- No backup by default; explicit export is available with an explicit insert-only restore flow.
 - HealthKit import is opt-in, per metric, and manual-first. Vendor names are source candidates, not diagnostic or interoperability claims.
+
+### Refuel JSON restore
+
+In Sources → Privacy & data, restore a JSON archive exported by Refuel v1. Preview the measurement and journal-entry counts before importing. The archive is validated before any write; invalid or unsupported archives are rejected. The transaction inserts missing IDs only (existing local edits win), makes repeated restores idempotent, and preserves original source and measurement times. Apple Health anchors, device permissions and app preferences are intentionally not included. Restore accepts files up to 100 MB; retain the original export if a large archive cannot be restored. There is no cloud sync or automatic backup.

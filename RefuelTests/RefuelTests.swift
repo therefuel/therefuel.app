@@ -118,4 +118,49 @@ final class RefuelTests: XCTestCase {
         let observations = try await db.observations(from: date, to: end)
         XCTAssertEqual(observations.map(\.id), [earlier.id])
     }
+
+    func testArchiveRestorePreservesEditsAndIsIdempotent() async throws {
+        let source = try Repository(path: ":memory:")
+        let reading = Observation.manual(metric: .weight, value: 80, date: date)
+        let journal = JournalEvent(kind: .meal, title: "Synthetic meal", start: date.timeIntervalSince1970, end: nil, note: "")
+        try await source.save(reading)
+        try await source.save(journal)
+        let archive = try await source.export()
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        let preview = try BackupPreview.parse(encoder.encode(archive))
+        let destination = try Repository(path: ":memory:")
+        var localEdit = reading
+        localEdit.value = 81
+        try await destination.save(localEdit)
+        let result = try await destination.restore(preview.bundle)
+        XCTAssertEqual(result.observationsAdded, 0)
+        XCTAssertEqual(result.eventsAdded, 1)
+        XCTAssertEqual(result.existingIDsSkipped, 1)
+        let repeatResult = try await destination.restore(preview.bundle)
+        XCTAssertEqual(repeatResult.existingIDsSkipped, 2)
+        let restored = try await destination.export()
+        XCTAssertEqual(restored.observations.first?.value, 81)
+        XCTAssertEqual(restored.events, [journal])
+        let anchor = try await destination.anchor(for: .weight)
+        XCTAssertNil(anchor)
+    }
+
+    func testArchiveRejectsInvalidRecordBeforeWriting() async throws {
+        let repo = try Repository(path: ":memory:")
+        let valid = Observation.manual(metric: .protein, value: 20, date: date)
+        var invalid = valid
+        invalid.id = "invalid"
+        invalid.value = -1
+        let archive = ExportBundle(observations: [valid, invalid], events: [])
+        do {
+            _ = try await repo.restore(archive)
+            XCTFail("Invalid archive should not be restored")
+        } catch BackupError.invalidRecord {}
+        let after = try await repo.export()
+        XCTAssertTrue(after.observations.isEmpty)
+        XCTAssertThrowsError(try BackupPreview.parse(Data("{\"formatVersion\":2}".utf8))) { error in
+            guard let backupError = error as? BackupError, case .unsupportedVersion = backupError else { return XCTFail("Unexpected error: \(error)") }
+        }
+    }
 }

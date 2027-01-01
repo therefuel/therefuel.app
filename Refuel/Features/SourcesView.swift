@@ -23,11 +23,22 @@ enum DeletionScope: String {
     }
 }
 
+private enum LocalImportPreview: Identifiable, Sendable {
+    case csv(CSVPreview), backup(BackupPreview)
+    var id: UUID {
+        switch self {
+        case .csv(let preview): preview.id
+        case .backup(let preview): preview.id
+        }
+    }
+}
+
 struct SourcesView: View {
     @EnvironmentObject var model: AppModel
     @State private var chooseHealth = false
     @State private var importFile = false
-    @State private var preview: CSVPreview?
+    @State private var preview: LocalImportPreview?
+    @State private var importingBackup = false
     @State private var exportFile = false
     @State private var document: JSONFile?
     @State private var deleteScope: DeletionScope = .all
@@ -64,7 +75,7 @@ struct SourcesView: View {
                 SectionHeading(title: "File imports", icon: "doc.badge.plus")
                 Text("Import Refuel-format measurement CSVs with a preview and duplicate detection.")
                     .font(.footnote).foregroundStyle(.secondary)
-                Button { importFile = true } label: { Label("Choose CSV file", systemImage: "folder") }.buttonStyle(.borderedProminent)
+                Button { importingBackup = false; importFile = true } label: { Label("Choose CSV file", systemImage: "folder") }.buttonStyle(.borderedProminent)
                 DisclosureGroup("CSV format") {
                     Text("metric,value,unit,timestamp,source,external_id").font(.system(.caption, design: .monospaced)).textSelection(.enabled)
                     Text("Use a metric key and its canonical unit, an ISO 8601 timestamp with offset, and a consistent source label. An external ID is optional.")
@@ -89,7 +100,7 @@ struct SourcesView: View {
                     .font(.caption).foregroundStyle(.secondary)
             }
             if model.busy || parsing {
-                ProgressView(model.busy ? "Working on local records…" : "Reading CSV…")
+                ProgressView(model.busy ? "Working on local records…" : "Reading file…")
             }
             if let status = model.status {
                 Panel {
@@ -121,6 +132,10 @@ struct SourcesView: View {
                     .font(.footnote).foregroundStyle(.secondary)
                 Button { confirmExport = true } label: { Label("Export local records (JSON)", systemImage: "square.and.arrow.up") }
                     .buttonStyle(.bordered)
+                Button { importingBackup = true; importFile = true } label: { Label("Restore Refuel JSON archive", systemImage: "archivebox") }
+                    .buttonStyle(.bordered)
+                Text("Restore inserts missing records without replacing existing edits. Apple Health access and sync checkpoints are not restored.")
+                    .font(.caption).foregroundStyle(.secondary)
                 Divider()
                 Button("Delete Apple Health copies", role: .destructive) { requestDelete(.healthkit) }
                 Button("Delete CSV imports", role: .destructive) { requestDelete(.file) }
@@ -133,50 +148,74 @@ struct SourcesView: View {
         .sheet(item: $preview) { item in
             NavigationStack {
                 Form {
-                    Section("Import preview") {
-                        LabeledContent("Rows", value: String(item.rowCount))
-                        LabeledContent("Valid candidates", value: String(item.records.count))
-                        LabeledContent("Invalid rows (skipped)", value: String(item.invalid))
-                        if let first = item.firstDate, let last = item.lastDate {
-                            Text("\(first.formatted(date: .abbreviated, time: .omitted)) – \(last.formatted(date: .abbreviated, time: .omitted))")
+                    switch item {
+                    case let .csv(csv):
+                        Section("Import preview") {
+                            LabeledContent("Rows", value: String(csv.rowCount))
+                            LabeledContent("Valid candidates", value: String(csv.records.count))
+                            LabeledContent("Invalid rows (skipped)", value: String(csv.invalid))
+                            if let first = csv.firstDate, let last = csv.lastDate {
+                                Text("\(first.formatted(date: .abbreviated, time: .omitted)) – \(last.formatted(date: .abbreviated, time: .omitted))")
+                            }
+                            Text("Existing matching IDs will be skipped. No records are saved until you confirm.").font(.footnote)
                         }
-                        Text("Existing matching IDs will be skipped. No records are saved until you confirm.").font(.footnote)
-                    }
-                    Section("Sources") {
-                        ForEach(Array(Set(item.records.map(\.sourceName))).sorted(), id: \.self) { Text($0) }
+                        Section("Sources") {
+                            ForEach(Array(Set(csv.records.map(\.sourceName))).sorted(), id: \.self) { Text($0) }
+                        }
+                    case let .backup(backup):
+                        Section("Archive preview") {
+                            LabeledContent("Measurements", value: String(backup.bundle.observations.count))
+                            LabeledContent("Journal entries", value: String(backup.bundle.events.count))
+                            LabeledContent("Exported", value: backup.bundle.exportedAt.formatted(date: .abbreviated, time: .shortened))
+                            Text("Existing records with the same ID are skipped, including newer local edits. Restore does not delete records or change Apple Health permissions.").font(.footnote)
+                        }
+                        Section("Sources") {
+                            ForEach(backup.sourceNames, id: \.self) { Text($0) }
+                        }
                     }
                 }
-                .navigationTitle("Review CSV")
+                .navigationTitle("Review import")
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) { Button("Cancel") { preview = nil } }
                     ToolbarItem(placement: .confirmationAction) {
                         Button("Import") {
                             preview = nil
-                            Task { await model.importCSV(item) }
-                        }.disabled(item.records.isEmpty)
+                            Task {
+                                switch item {
+                                case .csv(let csv): await model.importCSV(csv)
+                                case .backup(let backup): await model.restoreBackup(backup)
+                                }
+                            }
+                        }
                     }
                 }
             }
         }
-        .fileImporter(isPresented: $importFile, allowedContentTypes: [.commaSeparatedText]) { result in
+        .fileImporter(isPresented: $importFile, allowedContentTypes: importingBackup ? [.json] : [.commaSeparatedText]) { result in
             switch result {
             case let .success(url):
                 parsing = true
+                let backup = importingBackup
                 Task {
                     defer { parsing = false }
                     do {
-                        let candidate = try await Task.detached(priority: .userInitiated) {
+                        let candidate = try await Task.detached(priority: .userInitiated) { () throws -> LocalImportPreview in
                             let accessing = url.startAccessingSecurityScopedResource()
                             defer { if accessing { url.stopAccessingSecurityScopedResource() } }
                             let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
+                            if backup {
+                                guard size <= BackupPreview.maximumBytes else { throw BackupError.tooLarge }
+                                return .backup(try BackupPreview.parse(Data(contentsOf: url)))
+                            }
                             guard size <= 10_000_000 else { throw CSVError.tooLarge }
-                            return try CSVImporter.parse(Data(contentsOf: url))
+                            return .csv(try CSVImporter.parse(Data(contentsOf: url)))
                         }.value
                         preview = candidate
                     } catch let error as CSVError { model.error = error.localizedDescription }
+                    catch let error as BackupError { model.error = error.localizedDescription }
                     catch { model.error = "Could not read the selected file." }
                 }
-            case .failure: model.error = "No CSV file was imported."
+            case .failure: model.error = "No file was imported."
             }
         }
         .confirmationDialog("Export your records?", isPresented: $confirmExport, titleVisibility: .visible) {
