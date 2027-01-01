@@ -1,7 +1,24 @@
 import Foundation
 import HealthKit
 
-enum HealthImportError: Error { case unavailable, incompleteResult }
+enum HealthImportError: Error { case unavailable, incompleteResult, queryTimedOut }
+
+/// A HealthKit completion and its watchdog may race. Resume the continuation only once.
+private final class HealthQueryCompletion<Value>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var continuation: CheckedContinuation<Value, Error>?
+    init(_ continuation: CheckedContinuation<Value, Error>) { self.continuation = continuation }
+    @discardableResult
+    func finish(_ result: Result<Value, Error>) -> Bool {
+        lock.lock()
+        let pending = continuation
+        continuation = nil
+        lock.unlock()
+        guard let pending else { return false }
+        pending.resume(with: result)
+        return true
+    }
+}
 
 final class HealthKitImporter {
     private let healthStore = HKHealthStore()
@@ -65,17 +82,25 @@ final class HealthKitImporter {
         var anchor: HKQueryAnchor
     }
 
-    private func query(_ type: HKSampleType, anchor: HKQueryAnchor?) async throws -> Batch {
+    private static let batchSize = 500
+
+    private func query(_ type: HKSampleType, predicate: NSPredicate?, anchor: HKQueryAnchor?) async throws -> Batch {
         try await withCheckedThrowingContinuation { continuation in
-            let query = HKAnchoredObjectQuery(type: type, predicate: nil, anchor: anchor, limit: 1000) { _, samples, deleted, newAnchor, error in
-                if let error { continuation.resume(throwing: error); return }
+            let completion = HealthQueryCompletion(continuation)
+            let query = HKAnchoredObjectQuery(type: type, predicate: predicate, anchor: anchor, limit: Self.batchSize) { _, samples, deleted, newAnchor, error in
+                if let error { completion.finish(.failure(error)); return }
                 guard let samples, let deleted, let newAnchor else {
-                    continuation.resume(throwing: HealthImportError.incompleteResult)
+                    completion.finish(.failure(HealthImportError.incompleteResult))
                     return
                 }
-                continuation.resume(returning: Batch(samples: samples, deleted: deleted, anchor: newAnchor))
+                completion.finish(.success(Batch(samples: samples, deleted: deleted, anchor: newAnchor)))
             }
             healthStore.execute(query)
+            DispatchQueue.global().asyncAfter(deadline: .now() + 30) { [healthStore] in
+                if completion.finish(.failure(HealthImportError.queryTimedOut)) {
+                    healthStore.stop(query)
+                }
+            }
         }
     }
 
@@ -88,7 +113,7 @@ final class HealthKitImporter {
                   [.asleepUnspecified, .asleepCore, .asleepDeep, .asleepREM].contains(stage) else { return nil }
             numeric = sample.endDate.timeIntervalSince(sample.startDate) / 3600
         } else {
-            guard let sample = sample as? HKQuantitySample, let healthUnit = healthUnit(metric) else { return nil }
+            guard let sample = sample as? HKQuantitySample, let healthUnit = healthUnit(metric), sample.quantity.is(compatibleWith: healthUnit) else { return nil }
             numeric = sample.quantity.doubleValue(for: healthUnit) * (metric == .bodyFat ? 100 : 1)
         }
         let source = sample.sourceRevision.source
@@ -106,50 +131,66 @@ final class HealthKitImporter {
         var duplicates = 0
         var removed = 0
         var invalid = 0
-        var failed: [Metric] = []
+        var failed: [String] = []
         var remaining = false
         var description: String {
             var result = "\(added) added · \(duplicates) duplicates · \(removed) removed · \(invalid) invalid"
-            if !failed.isEmpty { result += "\nCould not read: " + failed.map(\.title).joined(separator: ", ") }
-            if remaining { result += "\nMore history may remain. Sync again to continue." }
+            if !failed.isEmpty { result += "\nCould not read: " + failed.joined(separator: ", ") }
+            if remaining { result += "\nMore records may remain in this sync range. Sync again to continue." }
             if added == 0 && failed.isEmpty { result += "\nNo new readable records. This does not establish permission status." }
             return result
         }
     }
 
-    // Foreground, bounded incremental reads. Checkpoints are persisted with batch writes.
-    // A failing metric does not prevent the other chosen types from being imported.
-    func sync(metrics: Set<Metric>, repository: Repository) async throws -> SyncResult {
+    // Each predicate has its own checkpoint. Never reuse the old unfiltered
+    // checkpoint for the recent range, including on existing installations.
+    static func checkpointKey(metric: Metric, since: Date?) -> String {
+        guard let since else { return metric.rawValue }
+        return "recent:\(Int64(since.timeIntervalSince1970)):\(metric.rawValue)"
+    }
+
+    // A bounded pass across every selected metric rather than exhausting one
+    // large historical source before displaying anything from the others.
+    func sync(metrics: Set<Metric>, repository: Repository, since: Date?,
+              progress: @escaping @MainActor (String, Bool) async -> Void) async throws -> SyncResult {
         guard Self.available else { throw HealthImportError.unavailable }
+        let chosen = Self.supported.filter { metrics.contains($0) }
+        let predicate = since.map { HKQuery.predicateForSamples(withStart: $0, end: nil, options: []) }
         var result = SyncResult()
-        for metric in Self.supported where metrics.contains(metric) {
+        for (position, metric) in chosen.enumerated() {
             try Task.checkCancellation()
             guard let type = Self.sampleType(metric) else { continue }
+            await progress("Reading \(metric.title) (\(position + 1)/\(chosen.count)) · \(result.added.formatted()) added", false)
+            let key = Self.checkpointKey(metric: metric, since: since)
             do {
                 var anchor: HKQueryAnchor?
-                if let data = try await repository.anchor(for: metric) {
+                if let data = try await repository.anchor(forKey: key) {
                     anchor = try NSKeyedUnarchiver.unarchivedObject(ofClass: HKQueryAnchor.self, from: data)
                     guard anchor != nil else { throw HealthImportError.incompleteResult }
                 }
-                for index in 0..<20 {
+                for index in 0..<2 {
                     try Task.checkCancellation()
-                    let batch = try await query(type, anchor: anchor)
+                    let batch = try await query(type, predicate: predicate, anchor: anchor)
                     try Task.checkCancellation()
                     let observations = batch.samples.compactMap { Self.normalized($0, metric: metric) }
                     let data = try NSKeyedArchiver.archivedData(withRootObject: batch.anchor, requiringSecureCoding: true)
                     let report = try await repository.applyImport(observations, source: "Apple Health",
                         deletedIDs: batch.deleted.map { "hk:" + $0.uuid.uuidString.lowercased() },
-                        checkpoint: (metric, data))
+                        checkpoint: (metric, data), checkpointKey: key)
                     result.added += report.inserted
                     result.duplicates += report.duplicates
                     result.removed += report.deleted
                     result.invalid += report.invalid
                     anchor = batch.anchor
-                    if batch.samples.count + batch.deleted.count < 1000 { break }
-                    if index == 19 { result.remaining = true }
+                    if batch.samples.count + batch.deleted.count < Self.batchSize { break }
+                    if index == 1 { result.remaining = true }
                 }
             } catch is CancellationError { throw CancellationError() }
-            catch { result.failed.append(metric) }
+            catch {
+                let error = error as NSError
+                result.failed.append("\(metric.title) [\(error.domain):\(error.code)]")
+            }
+            await progress("Read \(position + 1)/\(chosen.count) types · \(result.added.formatted()) added", true)
         }
         return result
     }

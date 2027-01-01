@@ -88,6 +88,24 @@ final class RefuelTests: XCTestCase {
         XCTAssertNil(cleared)
     }
 
+    func testRecentAndFullHistoryCheckpointsAreIndependent() async throws {
+        let db = try Repository(path: ":memory:")
+        let recent = HealthKitImporter.checkpointKey(metric: .glucose, since: date)
+        let full = HealthKitImporter.checkpointKey(metric: .glucose, since: nil)
+        XCTAssertNotEqual(recent, full)
+        XCTAssertNotEqual(recent, HealthKitImporter.checkpointKey(metric: .glucose, since: date.addingTimeInterval(86400)))
+        _ = try await db.applyImport([imported("hk:a")], source: "Apple Health", checkpoint: (.glucose, Data([1])))
+        let duplicate = try await db.applyImport([imported("hk:a")], source: "Apple Health", checkpoint: (.glucose, Data([2])), checkpointKey: recent)
+        XCTAssertEqual(duplicate.duplicates, 1)
+        let historyAnchor = try await db.anchor(forKey: full)
+        let recentAnchor = try await db.anchor(forKey: recent)
+        XCTAssertEqual(historyAnchor, Data([1]))
+        XCTAssertEqual(recentAnchor, Data([2]))
+        try await db.deleteImported(kind: "healthkit")
+        let after = try await db.anchor(forKey: recent)
+        XCTAssertNil(after)
+    }
+
     func testManualUpdateExportAndErase() async throws {
         let db = try Repository(path: ":memory:")
         var record = Observation.manual(metric: .weight, value: 80, date: date)

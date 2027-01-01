@@ -103,3 +103,12 @@ Use previous/next day, the date picker or Today to move the dashboard. The heade
 ### Release verification
 
 Run `bash scripts/archive-ios.sh` on a Mac with Xcode for a credential-free, unsigned device Release archive check. See [Internal beta release](testflight.md) for actual device acceptance and owner-controlled signing, validation and internal TestFlight upload. No deployment, signing, or invitation is automated by this change.
+
+
+### First Apple Health sync and troubleshooting
+
+Recent sync imports from a fixed date 89 days before the initial sync day, then continues reading changes using separate checkpoints. Each pass reads up to two batches of 500 records per selected type. The Sources and Today tabs show the current type and count; committed records appear as each type finishes. Sources remains scrollable, although write actions stay disabled during the operation.
+
+Use **Sync recent data** to continue a partial pass or check for new samples. Use **Continue full history** to import older records; this retains any previous unfiltered checkpoints and deduplicates against recent records. No existing samples are erased by the change. HealthKit query callbacks have a 30-second timeout per batch. If a type fails, later types are still attempted; capture any error domain/code shown in Last operation when reporting a bug. Do not include health measurements or personal identifying information in issue reports.
+
+Force-closing the app preserves successfully committed batches. Existing data is not uploaded. Current implementation is foreground/manual sync, not scheduled background sync.

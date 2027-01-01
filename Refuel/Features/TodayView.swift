@@ -11,7 +11,11 @@ struct TodayView: View {
     var body: some View {
         ScreenLayout {
             header
-            if model.busy { ProgressView().accessibilityLabel("Refreshing local data") }
+            if let progress = model.healthProgress {
+                ProgressView(progress).font(.footnote)
+            } else if model.busy {
+                ProgressView().accessibilityLabel("Refreshing local data")
+            }
             quickEntry
             bodyReview
             NutritionReviewPanel(day: model.day, observations: model.observations)

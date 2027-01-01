@@ -100,13 +100,17 @@ actor Repository {
     }
 
     func anchor(for metric: Metric) throws -> Data? {
-        try db.read { db in try Data.fetchOne(db, sql: "SELECT payload FROM anchors WHERE metric = ?", arguments: [metric.rawValue]) }
+        try anchor(forKey: metric.rawValue)
+    }
+
+    func anchor(forKey key: String) throws -> Data? {
+        try db.read { db in try Data.fetchOne(db, sql: "SELECT payload FROM anchors WHERE metric = ?", arguments: [key]) }
     }
 
     // One transaction includes all changes AND the checkpoint. Duplicate IDs are stable.
     // Source deletion clears anchors, so explicit reconnection can reimport.
     func applyImport(_ observations: [Observation], source: String, deletedIDs: [String] = [],
-                     checkpoint: (Metric, Data)? = nil, invalid: Int = 0, replaceDailyNutrition: Bool = false) throws -> ImportReport {
+                     checkpoint: (Metric, Data)? = nil, checkpointKey: String? = nil, invalid: Int = 0, replaceDailyNutrition: Bool = false) throws -> ImportReport {
         try db.write { db in
             var report = ImportReport(source: source, invalid: invalid)
             for sample in observations {
@@ -136,7 +140,7 @@ actor Repository {
             }
             if let (metric, data) = checkpoint {
                 try db.execute(sql: "INSERT INTO anchors(metric,payload) VALUES (?,?) ON CONFLICT(metric) DO UPDATE SET payload=excluded.payload",
-                               arguments: [metric.rawValue, data])
+                               arguments: [checkpointKey ?? metric.rawValue, data])
             }
             try report.insert(db)
             return report

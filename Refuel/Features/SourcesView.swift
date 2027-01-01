@@ -53,6 +53,10 @@ struct SourcesView: View {
                 SectionHeading(title: "Apple Health", icon: "heart.text.square")
                 Label(model.healthEnabled ? "Read access requested" : "Not connected", systemImage: model.healthEnabled ? "link" : "link.badge.plus")
                     .font(.subheadline.weight(.medium))
+                if let progress = model.healthProgress {
+                    ProgressView(progress)
+                        .font(.footnote)
+                }
                 if let last = model.lastHealthBatch {
                     LabeledContent("Last completed read batch", value: last.formatted(date: .abbreviated, time: .shortened))
                         .font(.caption)
@@ -64,15 +68,23 @@ struct SourcesView: View {
                 } else {
                     Button { chooseHealth = true } label: { Label(model.healthEnabled ? "Manage read types" : "Choose read types", systemImage: "heart") }
                         .buttonStyle(.borderedProminent)
+                        .disabled(model.busy || parsing)
                     if model.healthEnabled {
-                        Button { Task { await model.syncHealth() } } label: { Label("Sync now", systemImage: "arrow.clockwise") }
+                        Button { Task { await model.syncHealth() } } label: { Label("Sync recent data", systemImage: "arrow.clockwise") }
                             .buttonStyle(.bordered)
+                            .disabled(model.busy || parsing)
+                        Button { Task { await model.syncHealth(history: true) } } label: {
+                            Label("Continue full history", systemImage: "clock.arrow.circlepath")
+                        }
+                        .buttonStyle(.bordered)
+                        .disabled(model.busy || parsing)
                         Button("Disconnect Refuel reads") {
                             model.healthEnabled = false
                             model.status = "Disconnected in Refuel. Manage system read permission in Apple Health."
                         }.font(.subheadline)
+                        .disabled(model.busy || parsing)
                     }
-                    Text("Sync runs when requested. Read permissions can be managed in Apple Health; an empty query is not proof that permission was denied.")
+                    Text("Recent sync starts with the preceding 90 days and keeps reading new records. Full history is a separate, resumable import. Sync runs when requested. Read permissions can be managed in Apple Health; an empty query is not proof that permission was denied.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }
@@ -100,6 +112,7 @@ struct SourcesView: View {
                         .font(.caption).foregroundStyle(.secondary)
                 }.font(.subheadline)
             }
+            .disabled(model.busy || parsing)
             Panel {
                 SectionHeading(title: "Other data sources", icon: "square.stack.3d.up")
                 vendor("Stelo", "Glucose via Apple Health if shared")
@@ -110,7 +123,7 @@ struct SourcesView: View {
                 Text("Direct vendor APIs are not connected in this build. Availability is not guaranteed by Refuel.")
                     .font(.caption).foregroundStyle(.secondary)
             }
-            if model.busy || parsing {
+            if model.healthProgress == nil && (model.busy || parsing) {
                 ProgressView(model.busy ? "Working on local records…" : "Reading file…")
             }
             if let status = model.status {
@@ -160,9 +173,9 @@ struct SourcesView: View {
                 Button("Delete CSV imports", role: .destructive) { requestDelete(.file) }
                 Button("Erase all local data", role: .destructive) { requestDelete(.all) }
             }
+            .disabled(model.busy || parsing)
         }
         .navigationTitle("Sources")
-        .disabled(model.busy || parsing)
         .sheet(isPresented: $chooseHealth) { HealthPermissionView() }
         .sheet(item: $preview) { item in
             NavigationStack {

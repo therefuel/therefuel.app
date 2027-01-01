@@ -10,6 +10,7 @@ final class AppModel: ObservableObject {
     @Published var lastHealthBatch: Date?
     @Published var day = Calendar.current.startOfDay(for: Date())
     @Published var busy = false
+    @Published private(set) var healthProgress: String?
     @Published var ready = false
     @Published var error: String?
     @Published var status: String?
@@ -94,21 +95,57 @@ final class AppModel: ObservableObject {
     func deleteObservation(_ id: String) async { await run { try await $0.deleteManual(id: id) } }
     func deleteEvent(_ id: String) async { await run { try await $0.deleteEvent(id: id) } }
 
-    func connectHealth() async {
-        guard !healthMetrics.isEmpty else { error = "Choose at least one measurement type."; return }
-        await run { repository in
-            try await health.requestReadAccess(metrics: healthMetrics)
-            healthEnabled = true // Permission prompt finished; not proof of read permission.
-            let result = try await health.sync(metrics: healthMetrics, repository: repository)
-            status = result.description
-        }
+    // Keep the predicate stable across runs: changing it invalidates an anchored
+    // query's checkpoint. Existing full-history checkpoints are kept separately.
+    private func recentHealthStart() -> Date {
+        let key = "healthRecentStart"
+        if let date = UserDefaults.standard.object(forKey: key) as? Date { return date }
+        let date = Calendar.current.date(byAdding: .day, value: -89, to: Calendar.current.startOfDay(for: Date()))!
+        UserDefaults.standard.set(date, forKey: key)
+        return date
     }
 
-    func syncHealth() async {
+    func connectHealth() async {
+        guard !healthMetrics.isEmpty else { error = "Choose at least one measurement type."; return }
+        await readHealth(requestAccess: true)
+    }
+
+    func syncHealth(history: Bool = false) async {
         guard healthEnabled, !healthMetrics.isEmpty else { return }
-        await run { repository in
-            let result = try await health.sync(metrics: healthMetrics, repository: repository)
-            status = result.description
+        await readHealth(history: history)
+    }
+
+    private func readHealth(requestAccess: Bool = false, history: Bool = false) async {
+        guard let repository, !busy else { return }
+        busy = true
+        healthProgress = requestAccess ? "Requesting Apple Health access…" : "Preparing Apple Health sync…"
+        defer { busy = false; healthProgress = nil }
+        do {
+            if requestAccess {
+                try await health.requestReadAccess(metrics: healthMetrics)
+                healthEnabled = true // The prompt finished, not proof of read permission.
+            }
+            let result = try await health.sync(metrics: healthMetrics, repository: repository,
+                                               since: history ? nil : recentHealthStart()) { [weak self] message, completed in
+                guard let self else { return }
+                self.healthProgress = message
+                if completed {
+                    // Show committed measurements incrementally; defer the expensive
+                    // all-history inventory query until the sync completes.
+                    let cal = Calendar.current
+                    let start = cal.date(byAdding: .day, value: -89, to: self.day)!
+                    let end = cal.date(byAdding: .day, value: 1, to: self.day)!
+                    do { self.observations = try await repository.observations(from: start, to: end) }
+                    catch { self.status = "Imported records are saved; dashboard refresh could not complete." }
+                }
+            }
+            status = (history ? "Historical sync: " : "Recent sync: ") + result.description
+            healthProgress = "Refreshing source inventory…"
+            try await refresh()
+        } catch {
+            let detail = error as NSError
+            self.error = "Apple Health operation could not complete (\(detail.domain):\(detail.code)). Saved batches are preserved. Retry from Sources."
+            try? await refresh()
         }
     }
 
