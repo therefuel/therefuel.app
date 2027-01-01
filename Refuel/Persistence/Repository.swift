@@ -143,6 +143,44 @@ actor Repository {
         }
     }
 
+    // Window functions keep the display label from the latest observation and
+    // calculate counts/import timestamps without loading every CGM sample.
+    // Date-only rows are partitioned separately: their noon placeholder is
+    // never presented as an actual measurement time.
+    func sourceInventory() throws -> [SourceInventoryItem] {
+        try db.read { db in
+            let rows = try Row.fetchAll(db, sql: """
+                WITH ranked AS (
+                    SELECT sourceID, sourceName, origin, metric, recordedDay,
+                        CASE WHEN recordedDay IS NULL THEN coalesce(end, start) END AS latestTimestamp,
+                        count(*) OVER (PARTITION BY sourceID, origin, metric, recordedDay IS NULL) AS recordCount,
+                        max(importedAt) OVER (PARTITION BY sourceID, origin, metric, recordedDay IS NULL) AS latestImportedAt,
+                        row_number() OVER (
+                            PARTITION BY sourceID, origin, metric, recordedDay IS NULL
+                            ORDER BY recordedDay DESC, coalesce(end, start) DESC, id DESC
+                        ) AS ranking
+                    FROM observations
+                )
+                SELECT * FROM ranked WHERE ranking = 1
+                ORDER BY sourceName COLLATE NOCASE, sourceID, metric, recordedDay
+                """)
+            return rows.compactMap { row -> SourceInventoryItem? in
+                guard let metric = Metric(rawValue: row["metric"]) else { return nil }
+                return SourceInventoryItem(sourceID: row["sourceID"], sourceName: row["sourceName"],
+                    origin: row["origin"], metric: metric, count: row["recordCount"],
+                    latestTimestamp: row["latestTimestamp"], latestDay: row["recordedDay"],
+                    latestImportedAt: row["latestImportedAt"])
+            }
+        }
+    }
+
+    func lastHealthBatch() throws -> Date? {
+        try db.read { db in
+            try Double.fetchOne(db, sql: "SELECT completedAt FROM importReports WHERE source = 'Apple Health' ORDER BY completedAt DESC LIMIT 1")
+                .map { Date(timeIntervalSince1970: $0) }
+        }
+    }
+
     func reports() throws -> [ImportReport] {
         try db.read { db in try ImportReport.fetchAll(db, sql: "SELECT * FROM importReports ORDER BY completedAt DESC LIMIT 50") }
     }

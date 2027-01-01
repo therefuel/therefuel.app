@@ -320,3 +320,29 @@ enum LocalDay {
         return String(format: "%04d-%02d-%02d", components.year ?? 0, components.month ?? 0, components.day ?? 0)
     }
 }
+
+// Summary of stored observations, independent of the selected dashboard date.
+// This is evidence of locally available data, not a device or permission status.
+struct SourceInventoryItem: Identifiable, Sendable {
+    let sourceID: String
+    let sourceName: String
+    let origin: String
+    let metric: Metric
+    let count: Int
+    let latestTimestamp: Double?
+    let latestDay: String?
+    let latestImportedAt: Double
+
+    var id: String { "\(origin)|\(sourceID)|\(metric.rawValue)|\(latestDay == nil ? "timed" : "daily")" }
+    var originTitle: String {
+        switch origin {
+        case "healthkit": "Apple Health"
+        case "file": "File import"
+        default: "Manual"
+        }
+    }
+    var latestLabel: String {
+        if let latestDay { return latestDay + " · daily total" }
+        return latestTimestamp.map { Date(timeIntervalSince1970: $0).formatted(date: .abbreviated, time: .shortened) } ?? "Unknown"
+    }
+}

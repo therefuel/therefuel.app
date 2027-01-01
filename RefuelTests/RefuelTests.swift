@@ -253,4 +253,36 @@ final class RefuelTests: XCTestCase {
         XCTAssertEqual(Analytics.journalContext([outside, current, overlapping], from: start, to: end).map(\.id),
                        [overlapping.id, current.id])
     }
+    func testSourceInventoryRetainsOriginalMeasurementDateAndSeparatesSources() async throws {
+        let db = try Repository(path: ":memory:")
+        var a = imported("hk:a")
+        a.start -= 100 * 86400
+        a.importedAt = date.timeIntervalSince1970
+        var b = imported("hk:b")
+        b.sourceName = "New name"
+        b.start -= 99 * 86400
+        b.importedAt = a.importedAt - 60
+        let c = imported("hk:c", source: "hk:other")
+        _ = try await db.applyImport([a, b, c], source: "Apple Health")
+        let inventory = try await db.sourceInventory()
+        let first = try XCTUnwrap(inventory.first { $0.sourceID == a.sourceID })
+        XCTAssertEqual(first.count, 2)
+        XCTAssertEqual(first.sourceName, b.sourceName)
+        XCTAssertEqual(first.latestTimestamp, b.start)
+        XCTAssertEqual(first.latestImportedAt, a.importedAt)
+        XCTAssertEqual(inventory.count, 2)
+        let csv = "Date,Protein (g)\n2026-01-01,42"
+        let preview = try CronometerDailyImporter.parse(Data(csv.utf8))
+        _ = try await db.applyImport(preview.records, source: "Cronometer Daily Nutrition", replaceDailyNutrition: true)
+        let withDaily = try await db.sourceInventory()
+        let daily = try XCTUnwrap(withDaily.first { $0.latestDay != nil })
+        XCTAssertEqual(daily.latestDay, "2026-01-01")
+        XCTAssertNil(daily.latestTimestamp)
+        try await db.deleteImported(kind: "healthkit")
+        let afterDelete = try await db.sourceInventory()
+        XCTAssertEqual(afterDelete.count, 1)
+        let lastBatch = try await db.lastHealthBatch()
+        XCTAssertNil(lastBatch)
+    }
+
 }
