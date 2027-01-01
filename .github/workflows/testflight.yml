@@ -9,6 +9,8 @@ on:
     paths:
       - .github/workflows/testflight.yml
       - scripts/publish-testflight.sh
+      - scripts/materialize-asc-key.py
+      - scripts/test-materialize-asc-key.py
   workflow_dispatch:
 
 permissions:
@@ -50,7 +52,9 @@ jobs:
       - name: Verify unsigned Release archive
         run: bash scripts/archive-ios.sh
       - name: Validate publishing script
-        run: bash -n scripts/publish-testflight.sh
+        run: |
+          bash -n scripts/publish-testflight.sh
+          python3 scripts/test-materialize-asc-key.py
 
   publish:
     name: Sign and upload internal-only beta

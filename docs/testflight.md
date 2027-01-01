@@ -71,9 +71,9 @@ Download the private `.p8` file once to a trusted location. Record the Issuer ID
 | APPLE_TEAM_ID | 10-character Apple developer Team ID |
 | ASC_KEY_ID | App Store Connect Team API key ID |
 | ASC_ISSUER_ID | Team key Issuer ID (UUID) |
-| ASC_PRIVATE_KEY | Entire contents of the downloaded .p8 file, including BEGIN/END PRIVATE KEY lines |
+| ASC_PRIVATE_KEY | Entire contents of the downloaded .p8 file, including BEGIN/END PRIVATE KEY lines, or Base64 of the entire file |
 
-Never put the private key, passwords or credentials in chat, source code, issues, public files, screenshots, CI logs or repository secrets available to PR workflows. On iPhone you can copy the .p8 text from a trusted local text editor into the environment secret; use Files/Shortcuts locally if necessary, not an online converter. Store the backup securely, clear the clipboard when finished, and delete unnecessary copies.
+Never put the private key, passwords or credentials in chat, source code, issues, public files, screenshots, CI logs or repository secrets available to PR workflows. On iPhone, if a text conversion Shortcut copies the filename, use **Select File → Base64 Encode (the File output, not Name) → Copy to Clipboard**. Base64 of a PEM file starts with `LS0tLS1CRUdJTi`; paste the whole encoded value into the same ASC_PRIVATE_KEY environment secret. Base64 is encoding, not encryption. The publishing script decodes it in a temporary protected file and rejects filename-only input. Alternatively use a trusted local text editor; never use an online converter. Store the backup securely, clear the clipboard when finished, and delete unnecessary copies.
 
 ### 4. Launch the first build only when ready
 

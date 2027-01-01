@@ -39,12 +39,12 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 
 key="$work/AuthKey.p8"
-printf '%s\n' "$ASC_PRIVATE_KEY" > "$key"
+python3 scripts/materialize-asc-key.py "$key"
 unset ASC_PRIVATE_KEY
 chmod 600 "$key"
 # Verify structure without printing private key material.
 if ! openssl pkey -in "$key" -noout >/dev/null 2>&1; then
-  echo "ASC_PRIVATE_KEY must contain the complete downloaded .p8 file (PEM text)." >&2
+  echo "ASC_PRIVATE_KEY must contain a valid downloaded .p8 file (PEM text or Base64 of the complete file)." >&2
   exit 1
 fi
 
