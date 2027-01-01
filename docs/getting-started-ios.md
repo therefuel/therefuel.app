@@ -79,3 +79,7 @@ Sources → Display preferences switches body mass and lean mass between kilogra
 Today shows two adjacent seven-day windows for weight, body-fat estimate and lean-mass estimate, separately per source, using the mean of each day's latest measurement. Both columns disclose recorded-day coverage; no observations means no value. Values are descriptive, not a health score, a target-date prediction, or proof of body tissue changes.
 
 In Trends, choose Glucose and enable **Show journal context**. Dashed chart markers show actual logged event starts (up to the 30 most recent in the visible range), and the separate list includes overlapping events. Individual readings are never interpolated. The app does not infer fed/fasted states or assign causality to meals or exercise from glucose patterns.
+
+### Source inventory
+
+Sources → Available data reports all stored source/metric combinations, record count, most recent measurement or date-only total, and original import/entry time. This is independent of the selected dashboard day. A recent import of old readings is not a recent reading. A restored archive preserves original times. Apple Health's last completed read batch (if any) is distinguished from its most recent measurement; neither proves current permission, device connectivity or completeness.

@@ -6,6 +6,8 @@ final class AppModel: ObservableObject {
     @Published var observations: [Observation] = []
     @Published var events: [JournalEvent] = []
     @Published var reports: [ImportReport] = []
+    @Published var sourceInventory: [SourceInventoryItem] = []
+    @Published var lastHealthBatch: Date?
     @Published var day = Calendar.current.startOfDay(for: Date())
     @Published var busy = false
     @Published var ready = false
@@ -49,6 +51,8 @@ final class AppModel: ObservableObject {
         observations = try await repository.observations(from: start, to: end)
         events = try await repository.events(from: start, to: end)
         reports = try await repository.reports()
+        sourceInventory = try await repository.sourceInventory()
+        lastHealthBatch = try await repository.lastHealthBatch()
     }
 
     var today: [Observation] { observations.filter { Calendar.current.isDate($0.groupingDate, inSameDayAs: day) } }

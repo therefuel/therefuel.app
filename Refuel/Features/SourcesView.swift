@@ -53,6 +53,10 @@ struct SourcesView: View {
                 SectionHeading(title: "Apple Health", icon: "heart.text.square")
                 Label(model.healthEnabled ? "Read access requested" : "Not connected", systemImage: model.healthEnabled ? "link" : "link.badge.plus")
                     .font(.subheadline.weight(.medium))
+                if let last = model.lastHealthBatch {
+                    LabeledContent("Last completed read batch", value: last.formatted(date: .abbreviated, time: .shortened))
+                        .font(.caption)
+                }
                 Text("Refuel reads only the measurement types you select. Data from other apps appears here only if they share supported samples with Apple Health.")
                     .font(.footnote).foregroundStyle(.secondary)
                 if !HealthKitImporter.available {
@@ -72,6 +76,7 @@ struct SourcesView: View {
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }
+            inventoryPanel
             Panel {
                 SectionHeading(title: "File imports", icon: "doc.badge.plus")
                 Text("Import Refuel-format measurement CSVs with a preview and duplicate detection.")
@@ -266,6 +271,32 @@ struct SourcesView: View {
                 }
             }
         } message: { Text(deleteScope.message) }
+    }
+
+    private var inventoryPanel: some View {
+        Panel {
+            SectionHeading(title: "Available data", icon: "tray.full")
+            Text("All stored history, independent of the date selected in Today. Review what each source actually supplied; this is not a live connection or coverage guarantee.")
+                .font(.footnote).foregroundStyle(.secondary)
+            if model.sourceInventory.isEmpty {
+                EmptyNote(title: "No stored measurements", message: "Sync or import a source to see which metrics are available.")
+            }
+            ForEach(model.sourceInventory) { item in
+                VStack(alignment: .leading, spacing: 5) {
+                    HStack(alignment: .firstTextBaseline) {
+                        Text(item.metric.title).font(.subheadline.weight(.semibold))
+                        Spacer(minLength: 8)
+                        Text("\(item.count.formatted()) records").font(.caption).foregroundStyle(.secondary)
+                    }
+                    Text(item.sourceName + " · " + item.originTitle).font(.caption).foregroundStyle(.secondary)
+                    LabeledContent("Latest observation", value: item.latestLabel).font(.footnote)
+                    LabeledContent("Latest original import/entry", value:
+                        Date(timeIntervalSince1970: item.latestImportedAt).formatted(date: .abbreviated, time: .shortened))
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                if item.id != model.sourceInventory.last?.id { Divider() }
+            }
+        }
     }
 
     private func requestDelete(_ scope: DeletionScope) { deleteScope = scope; confirmDelete = true }
