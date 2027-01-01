@@ -3,6 +3,9 @@ import SwiftUI
 @main
 struct RefuelApp: App {
     @StateObject private var model = AppModel()
+    @AppStorage("didOfferHealthSetup") private var didOfferHealthSetup = false
+    @State private var showHealthSetup = false
+    @State private var pendingHealthSelection: Set<Metric>?
 
     var body: some Scene {
         WindowGroup {
@@ -36,6 +39,26 @@ struct RefuelApp: App {
             .environmentObject(model)
             .tint(Brand.green)
             .task { await model.start() }
+            .onChange(of: model.ready, initial: true) { _, ready in
+                guard ready, !didOfferHealthSetup, HealthKitImporter.available else { return }
+                if model.healthEnabled {
+                    didOfferHealthSetup = true
+                } else {
+                    showHealthSetup = true
+                }
+            }
+            .sheet(isPresented: $showHealthSetup, onDismiss: {
+                didOfferHealthSetup = true
+                guard let selected = pendingHealthSelection else { return }
+                pendingHealthSelection = nil
+                model.healthMetrics = selected
+                Task { await model.connectHealth() }
+            }) {
+                HealthPermissionView(isOnboarding: true) { selected in
+                    pendingHealthSelection = selected
+                }
+                .environmentObject(model)
+            }
             .alert("Refuel", isPresented: Binding(get: { model.error != nil }, set: { if !$0 { model.error = nil } })) {
                 Button("OK") { model.error = nil }
             } message: { Text(model.error ?? "") }

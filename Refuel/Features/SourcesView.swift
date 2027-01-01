@@ -341,6 +341,7 @@ struct SourcesView: View {
 }
 
 struct HealthPermissionView: View {
+    var isOnboarding = false
     let onContinue: (Set<Metric>) -> Void
     @EnvironmentObject var model: AppModel
     @Environment(\.dismiss) private var dismiss
@@ -350,8 +351,23 @@ struct HealthPermissionView: View {
         NavigationStack {
             Form {
                 Section {
-                    Text("Choose the data you want Refuel to read. Nothing is written back to Apple Health or sent to a Refuel server.")
+                    Label("Connect your health data", systemImage: "heart.text.square")
+                        .font(.title2.weight(.semibold))
+                    Text("Refuel can bring together your body measurements, glucose, nutrition, sleep and activity from Apple Health. All records stay on this device; Refuel requests read access only.")
                         .font(.subheadline)
+                    Text("On Apple's next screen, turn on the read types you want. For historical insights, choose Allow All Data (if offered) instead of limited history. You can decline or change access at any time.")
+                        .font(.footnote)
+                }
+                Section {
+                    HStack {
+                        Text("\(selected.count) of \(HealthKitImporter.supported.count) types selected")
+                            .font(.subheadline)
+                        Spacer()
+                        Button("Select all") { selected = Set(HealthKitImporter.supported) }
+                            .buttonStyle(.borderless)
+                        Button("Clear") { selected = [] }
+                            .buttonStyle(.borderless)
+                    }
                 }
                 ForEach(Domain.allCases) { domain in
                     Section(domain.rawValue) {
@@ -362,13 +378,15 @@ struct HealthPermissionView: View {
                         }
                     }
                 }
-                Section { Text("Apple Health controls actual permission. Deselecting a type stops future reads; existing imported records remain until deleted.").font(.footnote) }
+                Section { Text("Refuel imports recent records first. Use Continue full history in Sources to import older data you chose to share. Deselecting a type stops future reads; existing imported records remain until deleted.").font(.footnote) }
             }
-            .navigationTitle("Apple Health reads")
+            .navigationTitle(isOnboarding ? "Set up Refuel" : "Apple Health reads")
             .navigationBarTitleDisplayMode(.inline)
-            .onAppear { selected = model.healthMetrics }
+            .onAppear {
+                selected = model.healthMetrics.isEmpty ? Set(HealthKitImporter.supported) : model.healthMetrics
+            }
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) { Button(isOnboarding ? "Not now" : "Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Continue") {
                         onContinue(selected)
