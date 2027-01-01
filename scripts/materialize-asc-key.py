@@ -17,22 +17,30 @@ FOOTER = b"-----END PRIVATE KEY-----"
 def normalize_key(value: str) -> bytes:
     value = value.strip().lstrip("\ufeff").strip()
     if not value or len(value) > 16384:
-        raise ValueError("Invalid key")
+        raise ValueError("empty or oversized input")
     if value.startswith(HEADER.decode("ascii")):
-        data = value.encode("ascii")
+        try:
+            data = value.encode("ascii")
+        except UnicodeError:
+            raise ValueError("non-ASCII characters in raw PEM") from None
     else:
         try:
             data = base64.b64decode("".join(value.split()), validate=True)
         except (binascii.Error, UnicodeError, ValueError):
-            raise ValueError("Invalid key") from None
+            raise ValueError("input is neither raw PEM nor valid outer Base64") from None
     data = data.removeprefix(b"\xef\xbb\xbf").strip()
-    if not data.startswith(HEADER) or not data.endswith(FOOTER):
-        raise ValueError("Invalid key")
+    if not data.startswith(HEADER):
+        raise ValueError("PEM header not detected")
+    if not data.endswith(FOOTER):
+        raise ValueError("PEM footer not detected")
     body = b"".join(data[len(HEADER):-len(FOOTER)].split())
     if not body:
-        raise ValueError("Invalid key")
+        raise ValueError("PEM payload is empty")
     # Validate the payload alphabet and padding before canonicalizing PEM.
-    base64.b64decode(body, validate=True)
+    try:
+        base64.b64decode(body, validate=True)
+    except (binascii.Error, ValueError):
+        raise ValueError("PEM payload is not valid Base64") from None
     lines = [body[i:i + 64] for i in range(0, len(body), 64)]
     return b"\n".join([HEADER, *lines, FOOTER, b""])
 
@@ -44,7 +52,19 @@ def main() -> int:
         # Exclusive creation prevents overwriting any existing file.
         with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as f:
             f.write(data)
-    except (KeyError, IndexError, OSError, ValueError):
+    except ValueError as exc:
+        # Only emit fixed diagnostic labels, never arbitrary exception text.
+        allowed = {"empty or oversized input", "non-ASCII characters in raw PEM",
+                   "input is neither raw PEM nor valid outer Base64",
+                   "PEM header not detected", "PEM footer not detected",
+                   "PEM payload is empty", "PEM payload is not valid Base64"}
+        reason = str(exc) if str(exc) in allowed else "unexpected normalization error"
+        print("ASC_PRIVATE_KEY diagnostic: " + reason, file=sys.stderr)
+        return 1
+    except OSError:
+        print("ASC_PRIVATE_KEY diagnostic: could not create protected key file", file=sys.stderr)
+        return 1
+    except (KeyError, IndexError):
         print("ASC_PRIVATE_KEY must be PEM text or Base64 of the complete .p8 file, not its name or ID.", file=sys.stderr)
         return 1
     return 0
