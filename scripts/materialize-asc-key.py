@@ -15,7 +15,7 @@ FOOTER = b"-----END PRIVATE KEY-----"
 
 
 def normalize_key(value: str) -> bytes:
-    value = value.strip()
+    value = value.strip().lstrip("\ufeff").strip()
     if not value or len(value) > 16384:
         raise ValueError("Invalid key")
     if value.startswith(HEADER.decode("ascii")):
@@ -25,10 +25,16 @@ def normalize_key(value: str) -> bytes:
             data = base64.b64decode("".join(value.split()), validate=True)
         except (binascii.Error, UnicodeError, ValueError):
             raise ValueError("Invalid key") from None
-    data = data.strip().replace(b"\r\n", b"\n")
-    if not data.startswith(HEADER + b"\n") or not data.endswith(b"\n" + FOOTER):
+    data = data.removeprefix(b"\xef\xbb\xbf").strip()
+    if not data.startswith(HEADER) or not data.endswith(FOOTER):
         raise ValueError("Invalid key")
-    return data + b"\n"
+    body = b"".join(data[len(HEADER):-len(FOOTER)].split())
+    if not body:
+        raise ValueError("Invalid key")
+    # Validate the payload alphabet and padding before canonicalizing PEM.
+    base64.b64decode(body, validate=True)
+    lines = [body[i:i + 64] for i in range(0, len(body), 64)]
+    return b"\n".join([HEADER, *lines, FOOTER, b""])
 
 
 def main() -> int:
