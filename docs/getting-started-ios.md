@@ -83,3 +83,7 @@ In Trends, choose Glucose and enable **Show journal context**. Dashed chart mark
 ### Source inventory
 
 Sources → Available data reports all stored source/metric combinations, record count, most recent measurement or date-only total, and original import/entry time. This is independent of the selected dashboard day. A recent import of old readings is not a recent reading. A restored archive preserves original times. Apple Health's last completed read batch (if any) is distinguished from its most recent measurement; neither proves current permission, device connectivity or completeness.
+
+### Daily timeline
+
+Today includes journal event starts and actual measurement groups by local hour, with separate source-specific metric summaries and sample counts. Expand each hour for recorded intervals and select a metric domain (journal context remains visible). Ongoing intervals begun earlier are labelled separately. Date-only nutrition totals are listed above the hours with no invented measurement time. The timeline is descriptive, not a fasting detector or interpretation of the glucose response to a meal.

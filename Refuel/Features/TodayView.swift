@@ -43,17 +43,7 @@ struct TodayView: View {
             LazyVGrid(columns: columns, alignment: .leading, spacing: 14) {
                 ForEach(Domain.allCases) { domain in domainPanel(domain) }
             }
-            Panel {
-                SectionHeading(title: "Timeline", icon: "clock")
-                if model.todayEvents.isEmpty {
-                    EmptyNote(title: "No journal entries", message: "Add meal times, exercise, symptoms, or other context to your observations.")
-                } else {
-                    ForEach(model.todayEvents) { item in
-                        JournalRow(event: item)
-                        if item.id != model.todayEvents.last?.id { Divider() }
-                    }
-                }
-            }
+            DailyTimelinePanel(observations: model.today, events: model.todayEvents, day: model.day)
         }
         .navigationTitle("refuel")
         .navigationBarTitleDisplayMode(.inline)
@@ -155,6 +145,94 @@ struct TodayView: View {
                     }
                 }
                 if domain == .nutrition { Text("Recorded totals may be incomplete.").font(.caption).foregroundStyle(.secondary) }
+            }
+        }
+    }
+}
+
+// Display source-separated hourly summaries rather than making the user
+// scroll through every glucose, step or activity sample.
+struct DailyTimelinePanel: View {
+    @EnvironmentObject var model: AppModel
+    let observations: [Observation]
+    let events: [JournalEvent]
+    let day: Date
+    @State private var scope: TimelineScope = .all
+
+    private enum TimelineScope: String, CaseIterable, Identifiable {
+        case all = "All", context = "Journal", metabolic = "Metabolic", nutrition = "Nutrition", body = "Body", recovery = "Recovery", activity = "Activity"
+        var id: String { rawValue }
+        func includes(_ metric: Metric) -> Bool {
+            switch self {
+            case .all: true
+            case .context: false
+            case .metabolic: metric.domain == .metabolic
+            case .nutrition: metric.domain == .nutrition
+            case .body: metric.domain == .body
+            case .recovery: metric.domain == .recovery
+            case .activity: metric.domain == .activity
+            }
+        }
+    }
+
+    var body: some View {
+        let timeline = Analytics.timeline(observations.filter { scope.includes($0.metric) }, events: events, day: day)
+        Panel {
+            HStack {
+                SectionHeading(title: "Daily timeline", icon: "clock")
+                Spacer()
+                Picker("Filter", selection: $scope) {
+                    ForEach(TimelineScope.allCases) { Text($0.rawValue).tag($0) }
+                }
+                .pickerStyle(.menu)
+                .accessibilityLabel("Timeline measurement filter")
+            }
+            if timeline.hours.isEmpty && timeline.earlierEvents.isEmpty && timeline.dailyTotals.isEmpty {
+                EmptyNote(title: "Nothing recorded in this view", message: "Log context or import supported measurements.")
+            }
+            if !timeline.dailyTotals.isEmpty {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("Daily totals · time unknown").font(.subheadline.weight(.semibold))
+                    ForEach(timeline.dailyTotals) { group in readingRow(group, showTime: false) }
+                }
+                Divider()
+            }
+            if !timeline.earlierEvents.isEmpty {
+                Text("Started before this day").font(.subheadline.weight(.semibold))
+                ForEach(timeline.earlierEvents) { entry in JournalRow(event: entry) }
+                Divider()
+            }
+            ForEach(timeline.hours) { item in
+                VStack(alignment: .leading, spacing: 10) {
+                    Text(item.start.formatted(date: .omitted, time: .shortened) + " · hour")
+                        .font(.subheadline.weight(.semibold)).monospacedDigit()
+                    ForEach(item.events) { entry in JournalRow(event: entry) }
+                    if !item.readings.isEmpty {
+                        DisclosureGroup {
+                            VStack(alignment: .leading, spacing: 10) {
+                                ForEach(item.readings) { group in readingRow(group, showTime: true) }
+                            }.padding(.top, 8)
+                        } label: {
+                            Text("\(item.readings.reduce(0) { $0 + $1.summary.count }) measurement records")
+                                .font(.subheadline)
+                        }
+                    }
+                }
+                if item.id != timeline.hours.last?.id { Divider() }
+            }
+            Text("Times are local; sleep readings are grouped by their ending time. Hourly summaries are source-specific; event labels use the logged start and end times. They do not identify metabolic states or causal effects.")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+    }
+
+    private func readingRow(_ group: TimelineReadingGroup, showTime: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            ValueRow(metric: group.metric, summary: group.summary)
+            if showTime {
+                let first = group.firstRecordedAt.formatted(date: .omitted, time: .shortened)
+                let last = group.lastRecordedAt.formatted(date: .omitted, time: .shortened)
+                Text((first == last ? first : first + " – " + last) + " · " + group.metric.aggregation.rawValue)
+                    .font(.caption2).foregroundStyle(.secondary)
             }
         }
     }

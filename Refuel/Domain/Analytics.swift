@@ -103,3 +103,63 @@ extension Analytics {
         }.sorted { ($0.start, $0.id) < ($1.start, $1.id) }
     }
 }
+
+struct TimelineReadingGroup: Identifiable {
+    let metric: Metric
+    let summary: SourceSummary
+    let firstRecordedAt: Date
+    let lastRecordedAt: Date
+    var id: String { metric.rawValue + "|" + summary.sourceID }
+}
+
+struct TimelineHour: Identifiable {
+    let start: Date
+    let events: [JournalEvent]
+    let readings: [TimelineReadingGroup]
+    var id: Date { start }
+}
+
+struct DayTimeline {
+    let earlierEvents: [JournalEvent]
+    let hours: [TimelineHour]
+    let dailyTotals: [TimelineReadingGroup]
+}
+
+extension Analytics {
+    static func timeline(_ observations: [Observation], events: [JournalEvent], day: Date,
+                         calendar: Calendar = .current) -> DayTimeline {
+        let start = calendar.startOfDay(for: day)
+        guard let end = calendar.date(byAdding: .day, value: 1, to: start) else {
+            return DayTimeline(earlierEvents: [], hours: [], dailyTotals: [])
+        }
+        let records = observations.filter {
+            let date = $0.groupingDate(in: calendar)
+            return $0.isValid && date >= start && date < end
+        }
+        let context = journalContext(events, from: start, to: end)
+        let earlier = context.filter { $0.date < start }
+        func hour(_ date: Date) -> Date { calendar.dateInterval(of: .hour, for: date)?.start ?? date }
+        let timed = Dictionary(grouping: records.filter { $0.recordedDay == nil },
+                               by: { hour($0.groupingDate(in: calendar)) })
+        let logged = Dictionary(grouping: context.filter { $0.date >= start }, by: { hour($0.date) })
+        let hours = Set(timed.keys).union(logged.keys).sorted().map { key in
+            TimelineHour(start: key, events: logged[key] ?? [],
+                         readings: timelineGroups(timed[key] ?? [], calendar: calendar))
+        }
+        return DayTimeline(earlierEvents: earlier, hours: hours,
+                           dailyTotals: timelineGroups(records.filter { $0.recordedDay != nil }, calendar: calendar))
+    }
+
+    private static func timelineGroups(_ records: [Observation], calendar: Calendar) -> [TimelineReadingGroup] {
+        Metric.allCases.flatMap { metric in
+            let matching = records.filter { $0.metric == metric }
+            let sources = Dictionary(grouping: matching, by: \.sourceID)
+            return sources.keys.sorted().compactMap { key -> TimelineReadingGroup? in
+                guard let samples = sources[key], let summary = summaries(samples, metric: metric).first else { return nil }
+                let dates = samples.map { $0.groupingDate(in: calendar) }
+                guard let first = dates.min(), let last = dates.max() else { return nil }
+                return TimelineReadingGroup(metric: metric, summary: summary, firstRecordedAt: first, lastRecordedAt: last)
+            }
+        }
+    }
+}
