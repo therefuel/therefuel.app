@@ -62,7 +62,7 @@ Under deployment branches and tags, select **Selected branches and tags** and ad
 
 ### 3. Configure an Apple team API key
 
-In [App Store Connect → Users and Access → Integrations](https://appstoreconnect.apple.com/access/integrations/api), use **Team Keys**, not an Individual Key (the latter cannot access provisioning endpoints). The account holder must already have API access or request it and review the terms. For upload-only automation, use a dedicated minimally privileged Team Key. In the initial Refuel rollout a Developer key authenticated and produced a signed archive, but distribution failed with `Cloud signing permission error` and missing distribution profiles. For temporary automatic cloud signing, the owner approved a separate **Refuel TestFlight Signing** Team Key with the Admin role; this key subsequently passed the Linux credential preflight. The Admin key later produced a signed archive and reached Apple's server-side validation; successful TestFlight upload must still be verified. Admin has broad team-wide access, not just access to Refuel; use it only in the restricted environment, revoke it when no longer needed, and prefer a dedicated distribution certificate/profile with a lower-privilege upload key for ongoing CI. Apple does not allow editing Team Key access level after creation; a role change requires a new key and matching private file.
+In [App Store Connect → Users and Access → Integrations](https://appstoreconnect.apple.com/access/integrations/api), use **Team Keys**, not an Individual Key (the latter cannot access provisioning endpoints). The account holder must already have API access or request it and review the terms. For upload-only automation, use a dedicated minimally privileged Team Key. In the initial Refuel rollout a Developer key authenticated and produced a signed archive, but distribution failed with `Cloud signing permission error` and missing distribution profiles. For temporary automatic cloud signing, the owner approved a separate **Refuel TestFlight Signing** Team Key with the Admin role; this key subsequently passed the Linux credential preflight. The Admin key later produced a signed archive and successfully uploaded the internal-only build 25.1 on 2027-01-01. Apple processing and device installation remain separate checks. Admin has broad team-wide access, not just access to Refuel; use it only in the restricted environment, revoke it when no longer needed, and prefer a dedicated distribution certificate/profile with a lower-privilege upload key for ongoing CI. Apple does not allow editing Team Key access level after creation; a role change requires a new key and matching private file.
 
 Download the private `.p8` file once to a trusted location. Record the Issuer ID and Key ID. Add these four **environment secrets** to the protected GitHub environment (not organization or repository-level secrets):
 
@@ -126,7 +126,7 @@ Both Debug and Release app configurations now provide:
 
 The HealthKit importer remains read-only (`requestAuthorization(toShare: [], read: types)`). Adding the purpose string does not grant write permissions or request access to write health data. Both `scripts/archive-ios.sh` and `scripts/publish-testflight.sh` now check that the built archive contains nonempty values for both purpose strings before attempting upload.
 
-The corrected deployment is [workflow run 53186320921](https://github.com/therefuel/therefuel.app/actions/runs/53186320921). Final export and device installation are not yet confirmed.
+The initial corrected deployment [workflow run 53186320921](https://github.com/therefuel/therefuel.app/actions/runs/53186320921) was canceled before verification due to runner allocation. The subsequent single-Mac workflow successfully verified and uploaded build 25.1.
 
 ### Owner checklist (one-time, or when rotating keys)
 
@@ -192,6 +192,15 @@ Open [GitHub Actions](https://github.com/therefuel/therefuel.app/actions), selec
 - `scripts/test-materialize-asc-key.py` and `scripts/test-check-asc-access.py` test synthetic inputs, no production credentials required.
 - `.github/workflows/testflight.yml` runs the Linux check first, then one macOS release job that must pass verification before signing; only the exact beta release branch can use the environment. `scripts/publish-testflight.sh` repeats validation, verifies HealthKit entitlement and requires internal-only export. No signing assets are exported as artifacts.
 - For future CI changes, run `bash -n scripts/publish-testflight.sh`, `python3 scripts/test-materialize-asc-key.py` and `python3 scripts/test-check-asc-access.py` before pushing a reviewed release. Keep signing secrets out of PR checks and never remove the internal-only export guard to work around an error.
+
+### First confirmed successful TestFlight upload — 2027-01-01
+
+- App version: **0.1.0**, build **25.1**.
+- [Successful release workflow](https://github.com/therefuel/therefuel.app/actions/runs/53190524389), [Linux preflight](https://github.com/therefuel/therefuel.app/actions/runs/53190524389/job/164714597216), [macOS release job](https://github.com/therefuel/therefuel.app/actions/runs/53190524389/job/164714667230).
+- Release commit: `7c4c0508606c5af5695acd7e5476f8890765e743d4f12de838df9debda659255`.
+- Runner: macOS 15 with Xcode 26.3. Linux preflight passed, simulator tests passed, unsigned and signed archives succeeded, and Xcode reported EXPORT SUCCEEDED at 3:02 PM Eastern.
+- Both HealthKit purpose strings were present, the archive's HealthKit entitlement check passed, and the upload used the internal-only distribution setting.
+- Pending owner action: confirm Apple processing, complete any required compliance questions, assign the build to the internal group, install and perform the device smoke tests. CI success does not establish that installation is complete.
 
 ### After the first successful installation
 
