@@ -69,11 +69,38 @@ final class HealthKitImporter {
         }
     }
 
+    static func isAuthorizationNotDetermined(_ error: Error) -> Bool {
+        let detail = error as NSError
+        return detail.domain == HKErrorDomain && detail.code == HKError.Code.errorAuthorizationNotDetermined.rawValue
+    }
+
+    // This status is about whether a permission request is necessary, not
+    // whether a user granted read access. Keep the presentation on the UI actor.
+    @MainActor
+    private func authorizationRequestStatus(for types: Set<HKObjectType>) async -> HKAuthorizationRequestStatus {
+        await withCheckedContinuation { continuation in
+            healthStore.getRequestStatusForAuthorization(toShare: [], read: types) { status, error in
+                continuation.resume(returning: error == nil ? status : .unknown)
+            }
+        }
+    }
+
+    @MainActor
     func requestReadAccess(metrics: Set<Metric>) async throws {
         guard Self.available else { throw HealthImportError.unavailable }
         let types = Set<HKObjectType>(metrics.compactMap(Self.sampleType).map { $0 as HKObjectType })
         guard !types.isEmpty else { return }
-        try await healthStore.requestAuthorization(toShare: [], read: types)
+        if await authorizationRequestStatus(for: types) == .unnecessary { return }
+        do {
+            // The app reads only: no requested share/write types.
+            try await healthStore.requestAuthorization(toShare: nil, read: types)
+        } catch {
+            // The system may have recorded the user's choices even if the
+            // permission callback failed. Never infer actual read access.
+            if Self.isAuthorizationNotDetermined(error),
+               await authorizationRequestStatus(for: types) == .unnecessary { return }
+            throw error
+        }
     }
 
     private struct Batch {
@@ -188,7 +215,7 @@ final class HealthKitImporter {
             } catch is CancellationError { throw CancellationError() }
             catch {
                 let error = error as NSError
-                result.failed.append("\(metric.title) [\(error.domain):\(error.code)]")
+                result.failed.append("\(metric.title) [\(error.domain):\(error.code)]" + (Self.isAuthorizationNotDetermined(error) ? " — permission request incomplete" : ""))
             }
             await progress("Read \(position + 1)/\(chosen.count) types · \(result.added.formatted()) added", true)
         }

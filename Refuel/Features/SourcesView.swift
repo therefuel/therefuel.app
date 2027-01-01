@@ -36,6 +36,7 @@ private enum LocalImportPreview: Identifiable, Sendable {
 struct SourcesView: View {
     @EnvironmentObject var model: AppModel
     @State private var chooseHealth = false
+    @State private var pendingHealthSelection: Set<Metric>?
     @State private var importFile = false
     @State private var preview: LocalImportPreview?
     @State private var importingBackup = false
@@ -174,9 +175,24 @@ struct SourcesView: View {
                 Button("Erase all local data", role: .destructive) { requestDelete(.all) }
             }
             .disabled(model.busy || parsing)
+            let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "—"
+            let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "—"
+            Text("Refuel \(version) (\(build))")
+                .font(.caption).foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity)
+                .textSelection(.enabled)
         }
         .navigationTitle("Sources")
-        .sheet(isPresented: $chooseHealth) { HealthPermissionView() }
+        .sheet(isPresented: $chooseHealth, onDismiss: {
+            // Present the system's permission form only after this SwiftUI
+            // selection sheet is fully dismissed.
+            guard let selected = pendingHealthSelection else { return }
+            pendingHealthSelection = nil
+            model.healthMetrics = selected
+            Task { await model.connectHealth() }
+        }) {
+            HealthPermissionView { selected in pendingHealthSelection = selected }
+        }
         .sheet(item: $preview) { item in
             NavigationStack {
                 Form {
@@ -325,6 +341,7 @@ struct SourcesView: View {
 }
 
 struct HealthPermissionView: View {
+    let onContinue: (Set<Metric>) -> Void
     @EnvironmentObject var model: AppModel
     @Environment(\.dismiss) private var dismiss
     @State private var selected: Set<Metric> = []
@@ -354,9 +371,8 @@ struct HealthPermissionView: View {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Continue") {
-                        model.healthMetrics = selected
+                        onContinue(selected)
                         dismiss()
-                        Task { await model.connectHealth() }
                     }.disabled(selected.isEmpty)
                 }
             }

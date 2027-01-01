@@ -1,4 +1,5 @@
 import XCTest
+import HealthKit
 @testable import Refuel
 
 final class RefuelTests: XCTestCase {
@@ -10,6 +11,12 @@ final class RefuelTests: XCTestCase {
                     start: date.timeIntervalSince1970, end: end?.timeIntervalSince1970,
                     importedAt: date.timeIntervalSince1970, sourceID: source, sourceName: source,
                     origin: "healthkit", timeZone: "UTC", note: nil)
+    }
+
+    func testHealthAuthorizationErrorClassification() {
+        XCTAssertTrue(HealthKitImporter.isAuthorizationNotDetermined(NSError(domain: HKErrorDomain, code: 5)))
+        XCTAssertFalse(HealthKitImporter.isAuthorizationNotDetermined(NSError(domain: HKErrorDomain, code: 6)))
+        XCTAssertFalse(HealthKitImporter.isAuthorizationNotDetermined(NSError(domain: "Other", code: 5)))
     }
 
     func testMetricValidation() {

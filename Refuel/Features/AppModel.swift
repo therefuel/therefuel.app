@@ -107,7 +107,7 @@ final class AppModel: ObservableObject {
 
     func connectHealth() async {
         guard !healthMetrics.isEmpty else { error = "Choose at least one measurement type."; return }
-        await readHealth(requestAccess: true)
+        await readHealth()
     }
 
     func syncHealth(history: Bool = false) async {
@@ -115,16 +115,28 @@ final class AppModel: ObservableObject {
         await readHealth(history: history)
     }
 
-    private func readHealth(requestAccess: Bool = false, history: Bool = false) async {
+    private func readHealth(history: Bool = false) async {
         guard let repository, !busy else { return }
         busy = true
-        healthProgress = requestAccess ? "Requesting Apple Health access…" : "Preparing Apple Health sync…"
+        healthProgress = "Checking Apple Health permissions…"
         defer { busy = false; healthProgress = nil }
+        // Recheck request status on every explicit sync so newly selected or
+        // previously interrupted permissions do not leave the app stuck.
         do {
-            if requestAccess {
-                try await health.requestReadAccess(metrics: healthMetrics)
-                healthEnabled = true // The prompt finished, not proof of read permission.
-            }
+            try await health.requestReadAccess(metrics: healthMetrics)
+            healthEnabled = true // Request no longer necessary, not proof of read permission.
+        } catch {
+            let detail = error as NSError
+            let guidance = HealthKitImporter.isAuthorizationNotDetermined(error)
+                ? "Apple Health has not finished the permission request. In Apple Health, open your profile and find Refuel under Apps and Services, check the desired read types, then retry Choose read types in Refuel."
+                : "Apple Health could not complete the permission request. Retry Choose read types in Sources."
+            let message = "\(guidance) (\(detail.domain):\(detail.code))"
+            status = message
+            self.error = message
+            return
+        }
+        healthProgress = "Preparing Apple Health sync…"
+        do {
             let result = try await health.sync(metrics: healthMetrics, repository: repository,
                                                since: history ? nil : recentHealthStart()) { [weak self] message, completed in
                 guard let self else { return }
@@ -144,7 +156,9 @@ final class AppModel: ObservableObject {
             try await refresh()
         } catch {
             let detail = error as NSError
-            self.error = "Apple Health operation could not complete (\(detail.domain):\(detail.code)). Saved batches are preserved. Retry from Sources."
+            let message = "Apple Health import or dashboard refresh could not complete (\(detail.domain):\(detail.code)). Saved batches are preserved. Retry from Sources."
+            status = message
+            self.error = message
             try? await refresh()
         }
     }
