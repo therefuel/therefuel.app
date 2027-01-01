@@ -28,5 +28,16 @@ for purpose in NSHealthShareUsageDescription NSHealthUpdateUsageDescription; do
   value=$(/usr/libexec/PlistBuddy -c "Print :$purpose" "$app/Info.plist")
   [[ -n "$value" ]] || { echo "Missing $purpose in archived app." >&2; exit 1; }
 done
+# Verify the actual packaged Boolean, not just a build setting or string.
+# Reassess this declaration if the app or its dependencies introduce non-exempt encryption.
+python3 - "$app/Info.plist" <<'PY'
+import plistlib
+import sys
+
+with open(sys.argv[1], "rb") as f:
+    info = plistlib.load(f)
+if info.get("ITSAppUsesNonExemptEncryption") is not False:
+    sys.exit("Expected Boolean false for ITSAppUsesNonExemptEncryption in Refuel archive; review export compliance before release.")
+PY
 echo "Unsigned device Release archive verified: $archive"
 echo "For an installable build, use your Apple developer team and a signed archive."

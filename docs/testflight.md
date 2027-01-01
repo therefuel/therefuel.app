@@ -196,3 +196,12 @@ Open [GitHub Actions](https://github.com/therefuel/therefuel.app/actions), selec
 ### After the first successful installation
 
 Record the successful workflow run, build number, Apple processing state and iPhone/iPad smoke-test results without including any health data. Revoke temporary broad-access credentials once they are no longer required, and plan a least-privilege distribution certificate/profile workflow for routine releases.
+
+
+## Export compliance and automatic internal distribution
+
+Refuel's current app uses iOS file protection, Apple's built-in CryptoKit SHA-256 hashing for import identifiers, and ordinary GRDB/SQLite storage. It does not implement custom encryption or link a separate encryption library. Based on this configuration, the app declares `ITSAppUsesNonExemptEncryption = false` (Boolean) in `Refuel/Info.plist`, merged into both Debug and Release builds by Xcode. Apple explains the declaration in [Complying with Encryption Export Regulations](https://developer.apple.com/documentation/security/complying-with-encryption-export-regulations).
+
+Both archive scripts inspect the packaged Info.plist and fail before upload if this Boolean is missing or not false. This is a Refuel-specific declaration, not a safe default for unrelated apps; reassess it and update the checks if encryption or dependencies change. The declaration addresses Apple's export documentation prompt and does not replace any other applicable legal reporting or App Store review obligations.
+
+For already-uploaded builds missing the key, complete export compliance in App Store Connect manually. For fresh builds with the key, enable Automatic Distribution on the Internal Testing group and Automatic Updates for Refuel in the TestFlight app. The new metadata should remove the recurring encryption-question blocker for eligible future builds, but Apple processing and any other required steps still apply.

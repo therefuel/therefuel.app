@@ -96,6 +96,17 @@ for purpose in NSHealthShareUsageDescription NSHealthUpdateUsageDescription; do
   value=$(/usr/libexec/PlistBuddy -c "Print :$purpose" "$app/Info.plist")
   [[ -n "$value" ]] || { echo "Missing $purpose in signed app." >&2; exit 1; }
 done
+# Verify the actual packaged Boolean, not just a build setting or string.
+# Reassess this declaration if the app or its dependencies introduce non-exempt encryption.
+python3 - "$app/Info.plist" <<'PY'
+import plistlib
+import sys
+
+with open(sys.argv[1], "rb") as f:
+    info = plistlib.load(f)
+if info.get("ITSAppUsesNonExemptEncryption") is not False:
+    sys.exit("Expected Boolean false for ITSAppUsesNonExemptEncryption in Refuel archive; review export compliance before release.")
+PY
 codesign -d --entitlements :- "$app" > "$work/signed-entitlements.plist" 2>/dev/null
 [[ "$(/usr/libexec/PlistBuddy -c 'Print :com.apple.developer.healthkit' "$work/signed-entitlements.plist")" == 'true' ]] || {
   echo "The signed archive lacks the HealthKit entitlement. No upload attempted." >&2
