@@ -92,7 +92,10 @@ test -d "$app"
 test -f "$app/PrivacyInfo.xcprivacy"
 [[ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Info.plist")" == 'app.therefuel.Refuel' ]]
 [[ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$app/Info.plist")" == "$REFUEL_BUILD_NUMBER" ]]
-/usr/libexec/PlistBuddy -c 'Print :NSHealthShareUsageDescription' "$app/Info.plist" >/dev/null
+for purpose in NSHealthShareUsageDescription NSHealthUpdateUsageDescription; do
+  value=$(/usr/libexec/PlistBuddy -c "Print :$purpose" "$app/Info.plist")
+  [[ -n "$value" ]] || { echo "Missing $purpose in signed app." >&2; exit 1; }
+done
 codesign -d --entitlements :- "$app" > "$work/signed-entitlements.plist" 2>/dev/null
 [[ "$(/usr/libexec/PlistBuddy -c 'Print :com.apple.developer.healthkit' "$work/signed-entitlements.plist")" == 'true' ]] || {
   echo "The signed archive lacks the HealthKit entitlement. No upload attempted." >&2

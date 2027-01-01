@@ -168,6 +168,7 @@ Open [GitHub Actions](https://github.com/therefuel/therefuel.app/actions), selec
 | No Account for Team | Wrong team or provisioning authorization | Compare Apple Membership Team ID to the correct team and ensure the app is registered on it. |
 | Cloud signing permission error / missing distribution profile after archive success | Distribution authorization or provisioning issue | Review cloud signing permissions or use dedicated distribution assets. A successful certificate read is not proof of signing permission. |
 | Job queued, canceled with no steps/logs | Runner allocation or deployment gating; no evidence of failure in the key | Check pending approvals and runner availability. Use Linux diagnostic job independently; don't rotate keys or repeatedly restart queued jobs. |
+| Missing purpose string in Info.plist (NSHealthUpdateUsageDescription) | Apple's server-side validation requires both HealthKit purpose descriptions even for the read-only importer | Check the generated app Info.plist in Debug and Release; include accurate descriptions that do not claim write access. The archive scripts now require both strings before upload. |
 | Upload succeeds | Build sent to Apple, not necessarily installable yet | Confirm processing, compliance answers and internal test group assignment in App Store Connect. |
 
 ### Existing automation and guardrails
