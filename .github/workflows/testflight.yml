@@ -26,7 +26,19 @@ jobs:
     runs-on: macos-26
     timeout-minutes: 45
     steps:
+      - name: Determine repository object format
+        id: repo-format
+        env:
+          EXPECTED_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          case "${#EXPECTED_SHA}" in
+            40) echo "format=sha1" >> "$GITHUB_OUTPUT" ;;
+            64) echo "format=sha256" >> "$GITHUB_OUTPUT" ;;
+            *) echo "Unknown Git object format." >&2; exit 1 ;;
+          esac
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        env:
+          GIT_DEFAULT_HASH: ${{ steps.repo-format.outputs.format }}
         with:
           # Use the actual PR head instead of GitHub's transient merge commit.
           # This job has no signing secrets. Validate the immutable event SHA.
@@ -66,7 +78,19 @@ jobs:
     # beta/internal, require their approval, and store credentials HERE.
     environment: internal-testflight
     steps:
+      - name: Determine repository object format
+        id: repo-format
+        env:
+          EXPECTED_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          case "${#EXPECTED_SHA}" in
+            40) echo "format=sha1" >> "$GITHUB_OUTPUT" ;;
+            64) echo "format=sha256" >> "$GITHUB_OUTPUT" ;;
+            *) echo "Unknown Git object format." >&2; exit 1 ;;
+          esac
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        env:
+          GIT_DEFAULT_HASH: ${{ steps.repo-format.outputs.format }}
         with:
           ref: ${{ github.ref }}
           persist-credentials: false
