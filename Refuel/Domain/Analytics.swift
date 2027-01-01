@@ -60,3 +60,46 @@ enum Analytics {
             }.sorted { $0.date < $1.date }
     }
 }
+
+struct PeriodObservationSummary: Hashable {
+    var start: Date
+    var end: Date // exclusive
+    var expectedDays: Int
+    var recordedDays: Int
+    var sampleCount: Int
+    var mean: Double?
+}
+
+struct PeriodComparison: Hashable {
+    var current: PeriodObservationSummary
+    var previous: PeriodObservationSummary
+}
+
+extension Analytics {
+    // Compare only a single metric and source. Calendar-based ranges handle
+    // daylight saving changes and date-only nutrition totals. Missing days
+    // are never imputed, and each recorded day receives equal weight.
+    static func comparePeriods(_ samples: [Observation], metric: Metric, sourceID: String,
+                               endingOn day: Date, days: Int, calendar: Calendar = .current) -> PeriodComparison? {
+        guard days > 0, days <= 366,
+              let end = calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: day)),
+              let start = calendar.date(byAdding: .day, value: -days, to: end),
+              let previousStart = calendar.date(byAdding: .day, value: -days, to: start) else { return nil }
+        let points = dailyPoints(samples, metric: metric, sourceID: sourceID, calendar: calendar)
+        func summarize(_ from: Date, _ to: Date) -> PeriodObservationSummary {
+            let selected = points.filter { $0.date >= from && $0.date < to }
+            let mean: Double? = selected.isEmpty ? nil : selected.reduce(0.0) { $0 + $1.value / Double(selected.count) }
+            return PeriodObservationSummary(start: from, end: to, expectedDays: days, recordedDays: selected.count,
+                sampleCount: selected.reduce(0) { $0 + $1.sampleCount }, mean: mean?.isFinite == true ? mean : nil)
+        }
+        return PeriodComparison(current: summarize(start, end), previous: summarize(previousStart, start))
+    }
+
+    // Point markers correspond to actual user-recorded event starts only.
+    // They are context, not a determination of a metabolic response.
+    static func journalContext(_ events: [JournalEvent], from: Date, to: Date) -> [JournalEvent] {
+        events.filter { event in
+            event.isValid && event.date < to && (event.date >= from || (event.endDate ?? .distantPast) > from)
+        }.sorted { ($0.start, $0.id) < ($1.start, $1.id) }
+    }
+}
