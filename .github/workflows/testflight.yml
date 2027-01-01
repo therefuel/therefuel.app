@@ -1,0 +1,66 @@
+name: Refuel internal TestFlight
+
+on:
+  # A dedicated branch enables the first beta before the feature stack is merged.
+  # No pull request (including a fork PR) can enter the credentialed job.
+  push:
+    branches: [beta/internal]
+  pull_request:
+    paths:
+      - .github/workflows/testflight.yml
+      - scripts/publish-testflight.sh
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: refuel-testflight-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    name: Verify on Xcode 26
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Require current Apple SDK
+        run: |
+          xcodebuild -version
+          sdk="$(xcrun --sdk iphoneos --show-sdk-version)"
+          if [[ "${sdk%%.*}" -lt 26 ]]; then
+            echo "An iOS 26 or newer SDK is required for current TestFlight uploads." >&2
+            exit 1
+          fi
+      - name: Build and run simulator tests
+        run: bash scripts/test-ios.sh
+      - name: Verify unsigned Release archive
+        run: bash scripts/archive-ios.sh
+      - name: Validate publishing script
+        run: bash -n scripts/publish-testflight.sh
+
+  publish:
+    name: Sign and upload internal-only beta
+    if: github.repository == 'therefuel/therefuel.app' && github.ref == 'refs/heads/beta/internal' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    needs: verify
+    runs-on: macos-26
+    timeout-minutes: 45
+    # The repository owner must create this environment, limit it to
+    # beta/internal, require their approval, and store credentials HERE.
+    environment: internal-testflight
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Archive, sign and upload to TestFlight
+        env:
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
+          # The project currently uses 0.1.0. All builds need unique numbers.
+          REFUEL_BUILD_NUMBER: ${{ github.run_number }}.${{ github.run_attempt }}
+        run: bash scripts/publish-testflight.sh

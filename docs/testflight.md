@@ -30,8 +30,65 @@ An active Apple Developer Program membership is needed for TestFlight. Confirm t
 4. In Xcode Organizer, validate the archive and use **Distribute App → TestFlight Internal Only**. This restricts that build to internal testing groups. If external beta testing or App Store submission is later wanted, upload a separate build using the appropriate App Store Connect distribution option.
 5. In App Store Connect, wait for processing; review encryption/privacy answers based on the actual build, add the build to an internal test group, and install it from TestFlight on the device.
 
-This repository does not sign, upload or submit builds automatically. The first internal beta deliberately uses local signing and an owner-controlled upload. A future CI upload workflow can be designed with narrowly scoped credentials and explicit approval after the team/app record is configured. An unsigned CI archive cannot be installed and is not evidence of a successful App Store Connect upload.
+The local Xcode route above is available if needed. The separate phone-only workflow below signs and uploads only after the owner configures a restricted environment and approves the dedicated release-branch deployment. An unsigned CI archive cannot be installed and is not evidence of a successful App Store Connect upload. It never submits a build for public release.
 
 References:
 - [Apple: Distributing your app for beta testing and releases](https://developer.apple.com/documentation/xcode/distributing-your-app-for-beta-testing-and-releases)
 - [Apple: TestFlight internal testers](https://developer.apple.com/help/app-store-connect/test-a-beta-version/add-internal-testers)
+
+## Phone-only first beta via GitHub Actions
+
+This optional path avoids a personal Mac. The new workflow verifies the project with an iOS 26+ SDK on a GitHub-hosted Mac, then signs and uploads **internal testing only** from the dedicated `beta/internal` branch. It does not publish to the App Store, invite external testers, deploy a web backend, or access any health data. The unsigned workflow above remains useful for reviews. This automated signing path requires the first actual credentialed run to validate Apple's team permissions.
+
+### 1. Register Refuel and create the app record
+
+From Safari, open [Apple Developer identifiers](https://developer.apple.com/account/resources/identifiers/list). Register an explicit App ID, description `Refuel`, bundle ID `app.therefuel.Refuel`, with HealthKit enabled. Do not enable unrelated capabilities. Find the 10-character Team ID under [Membership details](https://developer.apple.com/account/).
+
+In [App Store Connect Apps](https://appstoreconnect.apple.com/apps), add an iOS app with:
+
+- Name: Refuel (if unavailable, choose an available variation before proceeding).
+- Primary language: English (U.S.).
+- Bundle ID: app.therefuel.Refuel.
+- SKU: REFUEL-IOS.
+- User access: restrict to intended team members if applicable.
+
+The account holder should review any agreements Apple requires, rather than delegating acceptance. The record is not a public App Store listing.
+
+### 2. Protect the deployment environment BEFORE adding credentials
+
+In [GitHub repository environments](https://github.com/therefuel/therefuel.app/settings/environments), create `internal-testflight`. Require yourself (or a trusted teammate) as a deployment reviewer, require approval, and disable admin bypass where available. If you are the sole reviewer, do not enable prevention of self-review or you will be unable to approve your own requested deployment.
+
+Under deployment branches and tags, select **Selected branches and tags** and add an exact **branch** rule for `beta/internal`. Do not allow all branches, tags, forks or PR refs. Review the full stack tip and deployment code before creating/updating that release branch. No PR event is eligible for the credentialed job. A team API key is not scoped to this one app; use a dedicated minimally privileged key, rotate/revoke it when no longer needed, and do not give repository-wide access to it. If the environment protections are unavailable, pause rather than use repository-wide secrets.
+
+### 3. Configure an Apple team API key
+
+In [App Store Connect → Users and Access → Integrations](https://appstoreconnect.apple.com/access/integrations/api), use **Team Keys**, not an Individual Key (the latter cannot access provisioning endpoints). The account holder must already have API access or request it and review the terms. Generate a dedicated **Refuel CI** key with the Developer role initially, which can upload builds. Provisioning and cloud signing permissions may require an approved additional role or signing setup; investigate an actual authorization error instead of blindly granting Admin access. Team keys are usable across the apps on the team within their role, so this requires owner approval.
+
+Download the private `.p8` file once to a trusted location. Record the Issuer ID and Key ID. Add these four **environment secrets** to the protected GitHub environment (not organization or repository-level secrets):
+
+| Secret | Value |
+| --- | --- |
+| APPLE_TEAM_ID | 10-character Apple developer Team ID |
+| ASC_KEY_ID | App Store Connect Team API key ID |
+| ASC_ISSUER_ID | Team key Issuer ID (UUID) |
+| ASC_PRIVATE_KEY | Entire contents of the downloaded .p8 file, including BEGIN/END PRIVATE KEY lines |
+
+Never put the private key, passwords or credentials in chat, source code, issues, public files, screenshots, CI logs or repository secrets available to PR workflows. On iPhone you can copy the .p8 text from a trusted local text editor into the environment secret; use Files/Shortcuts locally if necessary, not an online converter. Store the backup securely, clear the clipboard when finished, and delete unnecessary copies.
+
+### 4. Launch the first build only when ready
+
+Once the environment is protected, the app record exists and the credentials are set, create `beta/internal` at the reviewed deployment PR's head commit. This starts the workflow on that branch even though the other PRs are unmerged. The verification job runs without Apple credentials. After it succeeds, review the deployment request on [Actions](https://github.com/therefuel/therefuel.app/actions) and approve the internal-only deployment. Only the protected publishing job receives secrets, which are written to a temporary key file and cleaned up after the job. No signed binary, credential or account metadata is published as an Actions artifact.
+
+`workflow_dispatch` is also available once the same workflow exists on the default branch. Select `beta/internal` to deploy; other branches run verification only. Future selected releases can advance `beta/internal` to reviewed commits. Do not rewrite it casually: each push requests a new release. Build numbers use the workflow's run number and attempt; avoid uploading overlapping manually assigned build numbers for the same version.
+
+### 5. Install on the device
+
+Wait for Apple to process the build, complete any required compliance questions based on the actual app, and choose the processed build in an internal TestFlight group containing your account. Install via [TestFlight](https://apps.apple.com/us/app/testflight/id899247664). The internal-only flag means this build cannot be distributed externally or submitted as an App Store release. Each build still requires successful signing and processing before installation.
+
+Official references:
+- [Apple: Register an App ID](https://developer.apple.com/help/account/identifiers/register-an-app-id/)
+- [Apple: Add a new app](https://developer.apple.com/help/app-store-connect/create-an-app-record/add-a-new-app/)
+- [Apple: Creating API keys](https://developer.apple.com/documentation/appstoreconnectapi/creating-api-keys-for-app-store-connect-api)
+- [Apple: Cloud-managed certificates](https://developer.apple.com/help/account/certificates/cloud-managed-certificates/)
+- [Apple: Cloud signing from xcodebuild](https://developer.apple.com/videos/play/wwdc2021/10204/)
+- [GitHub: Deployments and environments](https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments)
