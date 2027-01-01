@@ -163,3 +163,60 @@ extension Analytics {
         }
     }
 }
+
+struct NutritionSource: Identifiable, Hashable {
+    let sourceID: String
+    let sourceName: String
+    let daily: Bool
+    var id: String { sourceID + (daily ? "|daily" : "|timed") }
+    var label: String { sourceName + (daily ? " · daily totals" : " · timed entries") }
+}
+
+struct NutritionMetricReview: Identifiable {
+    let metric: Metric
+    let today: Double?
+    let days: [DailyPoint]
+    let average: Double?
+    var id: Metric { metric }
+}
+
+extension Analytics {
+    static let nutritionMetrics: [Metric] = [.protein, .fiber, .energy, .carbohydrate, .fat, .water]
+
+    // Sources are kept separate even when one app exports both timed entries
+    // and daily totals, since those can describe the same consumption.
+    static func nutritionSources(_ observations: [Observation], endingOn day: Date,
+                                 calendar: Calendar = .current) -> [NutritionSource] {
+        let records = nutritionWindow(observations, endingOn: day, calendar: calendar)
+        let groups = Dictionary(grouping: records, by: { $0.sourceID + ($0.recordedDay == nil ? "|timed" : "|daily") })
+        return groups.values.compactMap { records -> NutritionSource? in
+            guard let latest = records.max(by: { ($0.groupingDate(in: calendar), $0.id) < ($1.groupingDate(in: calendar), $1.id) }) else { return nil }
+            return NutritionSource(sourceID: latest.sourceID, sourceName: latest.sourceName, daily: latest.recordedDay != nil)
+        }.sorted { ($0.label, $0.id) < ($1.label, $1.id) }
+    }
+
+    static func nutritionReview(_ observations: [Observation], source: NutritionSource, endingOn day: Date,
+                                calendar: Calendar = .current) -> [NutritionMetricReview] {
+        let startOfDay = calendar.startOfDay(for: day)
+        let samples = nutritionWindow(observations, endingOn: day, calendar: calendar).filter {
+            $0.sourceID == source.sourceID && ($0.recordedDay != nil) == source.daily
+        }
+        return nutritionMetrics.map { metric in
+            let points = dailyPoints(samples, metric: metric, sourceID: source.sourceID, calendar: calendar)
+            let average = points.isEmpty ? nil : points.reduce(0.0) { $0 + $1.value / Double(points.count) }
+            return NutritionMetricReview(metric: metric, today: points.first { $0.date == startOfDay }?.value,
+                                         days: points, average: average?.isFinite == true ? average : nil)
+        }
+    }
+
+    private static func nutritionWindow(_ observations: [Observation], endingOn day: Date, calendar: Calendar) -> [Observation] {
+        let current = calendar.startOfDay(for: day)
+        guard let start = calendar.date(byAdding: .day, value: -6, to: current),
+              let end = calendar.date(byAdding: .day, value: 1, to: current) else { return [] }
+        return observations.filter {
+            guard $0.metric.domain == .nutrition, $0.isValid else { return false }
+            let date = $0.groupingDate(in: calendar)
+            return date >= start && date < end
+        }
+    }
+}

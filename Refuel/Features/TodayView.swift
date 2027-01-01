@@ -40,8 +40,9 @@ struct TodayView: View {
                 .disabled(model.busy)
             }
             bodyReview
+            NutritionReviewPanel(day: model.day, observations: model.observations)
             LazyVGrid(columns: columns, alignment: .leading, spacing: 14) {
-                ForEach(Domain.allCases) { domain in domainPanel(domain) }
+                ForEach(Domain.allCases.filter { $0 != .nutrition }) { domain in domainPanel(domain) }
             }
             DailyTimelinePanel(observations: model.today, events: model.todayEvents, day: model.day)
         }
@@ -234,6 +235,90 @@ struct DailyTimelinePanel: View {
                 Text((first == last ? first : first + " – " + last) + " · " + group.metric.aggregation.rawValue)
                     .font(.caption2).foregroundStyle(.secondary)
             }
+        }
+    }
+}
+
+struct NutritionReviewPanel: View {
+    @EnvironmentObject var model: AppModel
+    let day: Date
+    let observations: [Observation]
+    @State private var selectedSourceID: String?
+    @State private var chartMetric: Metric = .protein
+
+    var body: some View {
+        let sources = Analytics.nutritionSources(observations, endingOn: day)
+        let source = sources.first { $0.id == selectedSourceID } ?? sources.first
+        Panel {
+            SectionHeading(title: "Nutrition", icon: "fork.knife")
+            if let source {
+                Picker("Source", selection: Binding(get: { source.id }, set: { selectedSourceID = $0 })) {
+                    ForEach(sources) { Text($0.label).tag($0.id) }
+                }.pickerStyle(.menu)
+                Text(source.daily ? "Daily totals; meal times are not included." : "Totals of recorded entries from this source only.")
+                    .font(.caption).foregroundStyle(.secondary)
+                let review = Analytics.nutritionReview(observations, source: source, endingOn: day)
+                Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 12) {
+                    GridRow {
+                        Text("Nutrient").font(.caption).foregroundStyle(.secondary)
+                        Text("Viewed day").font(.caption).foregroundStyle(.secondary)
+                        Text("7-day avg").font(.caption).foregroundStyle(.secondary)
+                    }
+                    Divider().gridCellUnsizedAxes(.horizontal)
+                    ForEach(review) { item in
+                        GridRow {
+                            Text(item.metric.title).font(.subheadline.weight(.medium))
+                            VStack(alignment: .leading, spacing: 4) {
+                                valueLabel(item.today, metric: item.metric)
+                                if item.today == nil { Text("Not recorded").font(.caption2).foregroundStyle(.secondary) }
+                            }
+                            VStack(alignment: .leading, spacing: 4) {
+                                valueLabel(item.average, metric: item.metric)
+                                Text("\(item.days.count) of 7 days").font(.caption2).foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                }
+                Divider()
+                Picker("Show trend", selection: $chartMetric) {
+                    ForEach(Analytics.nutritionMetrics) { Text($0.title).tag($0) }
+                }.pickerStyle(.menu)
+                if let trend = review.first(where: { $0.metric == chartMetric }), !trend.days.isEmpty {
+                    let calendar = Calendar.current
+                    let start = calendar.date(byAdding: .day, value: -6, to: calendar.startOfDay(for: day))!
+                    let end = calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: day))!
+                    Chart(trend.days) { point in
+                        BarMark(x: .value("Day", point.date, unit: .day),
+                                y: .value(chartMetric.title, chartMetric.presentationValue(point.value, units: model.displayUnits)))
+                            .foregroundStyle(Brand.teal.gradient)
+                        PointMark(x: .value("Day", point.date, unit: .day),
+                                  y: .value(chartMetric.title, chartMetric.presentationValue(point.value, units: model.displayUnits)))
+                            .foregroundStyle(Brand.teal)
+                            .symbolSize(22)
+                    }
+                    .chartXScale(domain: start...end)
+                    .chartXAxis { AxisMarks(values: .stride(by: .day)) { _ in AxisGridLine(); AxisValueLabel(format: .dateTime.weekday(.narrow)) } }
+                    .chartYAxisLabel(chartMetric.presentationUnit(model.displayUnits))
+                    .frame(height: 170)
+                    .accessibilityLabel(chartMetric.title + " recorded totals over seven days")
+                } else {
+                    EmptyNote(title: "No recorded days for this metric", message: "Missing data stays missing.")
+                }
+                Text("Averages use recorded days only. Sources and daily totals are never added together; zero is shown only when recorded. These entries do not establish nutritional adequacy or prescribe intake.")
+                    .font(.caption).foregroundStyle(.secondary)
+            } else {
+                EmptyNote(title: "No nutrition records in the viewed week",
+                          message: "Import a Cronometer daily export or supported Apple Health records, or log nutrition manually.")
+            }
+        }
+    }
+
+    @ViewBuilder private func valueLabel(_ value: Double?, metric: Metric) -> some View {
+        if let value {
+            Text(metric.display(value, units: model.displayUnits) + " " + metric.presentationUnit(model.displayUnits))
+                .font(.subheadline.weight(.semibold)).monospacedDigit()
+        } else {
+            Text("—").font(.subheadline).foregroundStyle(.secondary)
         }
     }
 }
