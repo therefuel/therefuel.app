@@ -31,6 +31,19 @@ struct TrendsView: View {
 
     var body: some View {
         ScreenLayout {
+            NavigationLink {
+                ResearchComparisonView(initialMetric: metric, viewedDay: model.day)
+            } label: {
+                Panel {
+                    HStack {
+                        SectionHeading(title: "Compare custom periods", icon: "chart.bar.xaxis")
+                        Spacer()
+                        Image(systemName: "chevron.right").foregroundStyle(.secondary)
+                    }
+                    Text("Compare two observation windows using the same metric and source.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+            }.buttonStyle(.plain)
             Panel {
                 SectionHeading(title: "Explore a metric", icon: "chart.xyaxis.line")
                 Picker("Metric", selection: $metric) {
@@ -183,5 +196,118 @@ struct TrendsView: View {
             Text("\(period.recordedDays) / \(period.expectedDays) days recorded")
                 .font(.caption).foregroundStyle(.secondary)
         }
+    }
+}
+
+struct ResearchComparisonView: View {
+    @EnvironmentObject var model: AppModel
+    @State private var metric: Metric
+    @State private var seriesID = ""
+    @State private var baselineEnd: Date
+    @State private var comparisonEnd: Date
+    @State private var days = 7
+
+    init(initialMetric: Metric, viewedDay: Date) {
+        _metric = State(initialValue: initialMetric)
+        _baselineEnd = State(initialValue: Calendar.current.date(byAdding: .day, value: -7, to: viewedDay) ?? viewedDay)
+        _comparisonEnd = State(initialValue: viewedDay)
+    }
+
+    private var range: ClosedRange<Date> {
+        (Calendar.current.date(byAdding: .day, value: -89, to: model.day) ?? model.day)...model.day
+    }
+
+    var body: some View {
+        let series = Analytics.researchSeries(model.observations, metric: metric)
+        let selected = series.first { $0.id == seriesID } ?? series.first
+        ScreenLayout {
+            Panel {
+                SectionHeading(title: "Observation windows", icon: "calendar")
+                Picker("Metric", selection: $metric) {
+                    ForEach(Domain.allCases) { domain in
+                        Section(domain.rawValue) {
+                            ForEach(Metric.allCases.filter { $0.domain == domain }) { Text($0.title).tag($0) }
+                        }
+                    }
+                }.onChange(of: metric) { _, _ in seriesID = "" }
+                if let selected {
+                    Picker("Source", selection: Binding(get: { selected.id }, set: { seriesID = $0 })) {
+                        ForEach(series) { Text($0.label).tag($0.id) }
+                    }.pickerStyle(.menu)
+                }
+                Picker("Days in each window", selection: $days) {
+                    ForEach([3, 7, 14, 30], id: \.self) { Text("\($0) days").tag($0) }
+                }.pickerStyle(.menu)
+                DatePicker("Baseline ends", selection: $baselineEnd, in: range, displayedComponents: .date)
+                DatePicker("Comparison ends", selection: $comparisonEnd, in: range, displayedComponents: .date)
+                Button("Use adjacent windows") {
+                    comparisonEnd = model.day
+                    baselineEnd = Calendar.current.date(byAdding: .day, value: -days, to: model.day) ?? model.day
+                }.buttonStyle(.bordered)
+                Text("End dates are inclusive. Choose separate, non-overlapping windows within the 90 days loaded in Today. This compares recorded observations, not the effect of a treatment or intervention.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            if let selected {
+                if let result = Analytics.researchComparison(model.observations, events: model.events, metric: metric,
+                        series: selected, baselineEnd: baselineEnd, comparisonEnd: comparisonEnd, days: days, loadedThrough: model.day) {
+                    Panel {
+                        SectionHeading(title: metric.title, icon: "chart.bar.xaxis")
+                        Text(selected.label + " · Mean of recorded daily " + metric.aggregation.rawValue.lowercased() + " values")
+                            .font(.footnote).foregroundStyle(.secondary)
+                        VStack(alignment: .leading, spacing: 14) {
+                            windowSummary("Baseline", window: result.baseline)
+                            Divider()
+                            windowSummary("Comparison", window: result.comparison)
+                        }
+                        Text("Missing days are excluded. Unequal sample frequency, measurement conditions, and other changes can affect these averages. No causal or clinical conclusion is provided.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    Panel {
+                        SectionHeading(title: "Recorded journal context", icon: "book.closed")
+                        contextList("Baseline", window: result.baseline)
+                        Divider()
+                        contextList("Comparison", window: result.comparison)
+                    }
+                } else {
+                    Panel {
+                        EmptyNote(title: "Choose two separate windows", message: "The baseline must end before the comparison begins, and both full windows must fit in the loaded 90-day history.")
+                    }
+                }
+            } else {
+                Panel {
+                    EmptyNote(title: "No source for this metric", message: "Choose a different metric or import observations.")
+                }
+            }
+        }
+        .navigationTitle("Research comparison")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private func windowSummary(_ title: String, window: ResearchWindow) -> some View {
+        let period = window.summary
+        let last = Calendar.current.date(byAdding: .day, value: -1, to: period.end) ?? period.start
+        return VStack(alignment: .leading, spacing: 5) {
+            Text(title).font(.subheadline.weight(.semibold))
+            Text(period.start.formatted(date: .abbreviated, time: .omitted) + " – " + last.formatted(date: .abbreviated, time: .omitted))
+                .font(.caption).foregroundStyle(.secondary)
+            if let mean = period.mean {
+                Text(metric.display(mean, units: model.displayUnits) + " " + metric.presentationUnit(model.displayUnits))
+                    .font(.title2.weight(.semibold)).monospacedDigit()
+            } else { Text("No recorded values").font(.subheadline) }
+            Text("\(period.recordedDays) of \(period.expectedDays) days · \(period.sampleCount) records")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+    }
+
+    private func contextList(_ title: String, window: ResearchWindow) -> some View {
+        DisclosureGroup {
+            if window.events.isEmpty {
+                Text("No journal entries").font(.caption).foregroundStyle(.secondary)
+            }
+            ForEach(window.events.suffix(30)) { event in JournalRow(event: event) }
+            if window.events.count > 30 {
+                Text("Showing the most recent 30 entries.").font(.caption).foregroundStyle(.secondary)
+            }
+        } label: { Text("\(title) · \(window.events.count) entries").font(.subheadline.weight(.medium)) }
     }
 }
