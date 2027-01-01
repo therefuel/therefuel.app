@@ -73,3 +73,9 @@ Choose **Import Cronometer daily nutrition** in Sources. The adapter accepts a U
 ### Display units
 
 Sources → Display preferences switches body mass and lean mass between kilograms and pounds, and water between milliliters and US fluid ounces. The default follows the device's region, and the preference stays on-device. All charts, dashboard values and manual readings share the selected presentation; file exchange and persistence always retain canonical units. Glucose remains mg/dL and nutrients remain g/kcal. Editing a note without changing the presented reading preserves the exact stored value.
+
+### Weekly body review and glucose context
+
+Today shows two adjacent seven-day windows for weight, body-fat estimate and lean-mass estimate, separately per source, using the mean of each day's latest measurement. Both columns disclose recorded-day coverage; no observations means no value. Values are descriptive, not a health score, a target-date prediction, or proof of body tissue changes.
+
+In Trends, choose Glucose and enable **Show journal context**. Dashed chart markers show actual logged event starts (up to the 30 most recent in the visible range), and the separate list includes overlapping events. Individual readings are never interpolated. The app does not infer fed/fasted states or assign causality to meals or exercise from glucose patterns.

@@ -213,4 +213,44 @@ final class RefuelTests: XCTestCase {
         XCTAssertEqual(Metric.weight.presentationUnit(.us), "lb")
         XCTAssertEqual(Metric.weight.presentationUnit(.metric), "kg")
     }
+
+    func testPeriodComparisonUsesRecordedDaysAndSingleSource() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+        let day = calendar.startOfDay(for: date)
+        var current = imported("current", metric: .weight, value: 80)
+        current.start = day.addingTimeInterval(3600).timeIntervalSince1970
+        var sameDayLater = current
+        sameDayLater.id = "later"
+        sameDayLater.start += 3600
+        sameDayLater.value = 81
+        var previous = current
+        previous.id = "previous"
+        previous.start -= 7 * 86400
+        previous.value = 82
+        var other = current
+        other.id = "other"
+        other.sourceID = "different-source"
+        other.value = 99
+        let comparison = try XCTUnwrap(Analytics.comparePeriods([current, sameDayLater, previous, other],
+            metric: .weight, sourceID: current.sourceID, endingOn: day, days: 7, calendar: calendar))
+        XCTAssertEqual(comparison.current.mean, 81)
+        XCTAssertEqual(comparison.current.recordedDays, 1)
+        XCTAssertEqual(comparison.current.sampleCount, 2)
+        XCTAssertEqual(comparison.previous.mean, 82)
+        XCTAssertEqual(comparison.previous.recordedDays, 1)
+        XCTAssertEqual(comparison.current.expectedDays, 7)
+    }
+
+    func testJournalContextIncludesOverlappingIntervalsAndExcludesEndBoundary() {
+        let start = date
+        let end = date.addingTimeInterval(3600)
+        let current = JournalEvent(kind: .meal, title: "Synthetic meal", start: start.timeIntervalSince1970, end: nil, note: "")
+        let overlapping = JournalEvent(kind: .workout, title: "Synthetic interval",
+            start: start.addingTimeInterval(-30).timeIntervalSince1970,
+            end: start.addingTimeInterval(30).timeIntervalSince1970, note: "")
+        let outside = JournalEvent(kind: .note, title: "Outside", start: end.timeIntervalSince1970, end: nil, note: "")
+        XCTAssertEqual(Analytics.journalContext([outside, current, overlapping], from: start, to: end).map(\.id),
+                       [overlapping.id, current.id])
+    }
 }
