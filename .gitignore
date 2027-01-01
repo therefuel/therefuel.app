@@ -13,3 +13,8 @@ refuel-export*.json
 .env*
 *.mobileprovision
 *.p12
+
+# Release/signing output and keys must never be committed.
+*.xcarchive/
+*.ipa
+*.p8
