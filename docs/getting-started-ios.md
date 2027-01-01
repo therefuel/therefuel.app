@@ -99,3 +99,7 @@ Trends → Compare custom periods opens an exploratory comparison for one metric
 ### Dashboard navigation and accessibility
 
 Use previous/next day, the date picker or Today to move the dashboard. The header shows recorded metrics, source and journal counts, not a score. Quick entry controls remain separate; entries default to the actual current time, and the editor allows an earlier date. The app uses adaptive brand colors, larger day-navigation targets, and stacked measurement and nutrition layouts at accessibility text sizes. The app icon remains the supplied Refuel mark. Physical-device visual and VoiceOver acceptance remain to be performed.
+
+### Release verification
+
+Run `bash scripts/archive-ios.sh` on a Mac with Xcode for a credential-free, unsigned device Release archive check. See [Internal beta release](testflight.md) for actual device acceptance and owner-controlled signing, validation and internal TestFlight upload. No deployment, signing, or invitation is automated by this change.

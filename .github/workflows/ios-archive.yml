@@ -1,0 +1,20 @@
+name: iOS unsigned release archive
+on:
+  pull_request:
+    paths:
+      - .github/workflows/ios-archive.yml
+      - scripts/archive-ios.sh
+      - Refuel.xcodeproj/**
+      - Refuel/PrivacyInfo.xcprivacy
+      - Refuel/Refuel.entitlements
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  unsigned-release:
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and verify unsigned device archive
+        run: bash scripts/archive-ios.sh
