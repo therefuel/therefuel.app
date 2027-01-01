@@ -1,0 +1,61 @@
+# Refuel iOS prototype (0.1.0)
+
+This first implementation slice is a native app, not a web dashboard or a server. It requires Xcode 16 or newer and a device/simulator running iOS or iPadOS 17+. GRDB 7.5.0 is pinned as an exact dependency; Xcode resolves it via Swift Package Manager. There is no backend or account.
+
+## Run
+
+1. Clone the repository and open `Refuel.xcodeproj` in Xcode.
+2. Wait for Swift Package Manager to resolve GRDB.
+3. Select the shared **Refuel** scheme and an iPhone simulator, then Run.
+4. For a physical iPhone, select your Apple developer signing team under Signing & Capabilities; the preliminary bundle ID is `app.therefuel.Refuel`. A provisioning profile supporting HealthKit is required. Use a developer account with that capability enabled.
+5. Open Sources → Choose read types to request explicit HealthKit read access. Then use Sync now to import incremental batches on demand. Check the actual source labels against Apple Health on your device.
+
+## Initial implementation
+
+- Today: daily overview with date selection, source-separated nutrient/metabolic/body/recovery/activity cards, and contextual timeline.
+- Trends: 7/30/90-day source-filtered charts, measured glucose points, daily summaries, coverage counts, 7/30-day period comparisons, recent readings. Missing days remain missing.
+- Journal: manual measurements and notes, meal/workout/medication/symptom/fasting events, editing and confirmed deletion.
+- Sources: per-type Apple Health read request, foreground anchored queries, duplicate handling and deletion processing, file preview and import, import history, group deletion, JSON export, erase all.
+- Local storage: GRDB migrations and actor-owned SQLite queue, transactionally committed import changes and anchors, iOS file protection, excluded from backups. Export before uninstalling. No backup restoration yet.
+- Branding: the existing Refuel R mark is included as an opaque 1024×1024 app icon.
+
+## CSV exchange format
+
+This is **Refuel's own** format, not a claimed vendor-specific importer. UTF-8, comma separator, header required, ISO 8601 timestamp including UTC offset, metric and exact canonical unit. Optional external ID is stable within the source and metric. Repeated imports skip existing IDs; corrected source values with the same ID are not applied in this prototype. Invalid rows are counted/skipped; malformed quoting rejects the file. A 10 MB limit protects import UI.
+
+```csv
+metric,value,unit,timestamp,source,external_id
+protein,42,g,2026-01-01T12:30:00Z,Synthetic,meal-1
+glucose,100,mg/dL,2026-01-01T12:30:00Z,Synthetic,glucose-1
+```
+
+Metric keys/units are listed in Sources and in `Refuel/Domain/Models.swift`. All example readings are synthetic. No personal health data belongs in Git.
+
+## Tests
+
+Run `bash scripts/test-ios.sh` on macOS with Xcode and at least one installed iPhone simulator. The shared scheme contains domain, CSV and persistence unit tests. No health records or credentials are necessary for tests. A real device is necessary to validate vendor sharing and HealthKit permission behavior.
+
+## Known limitations / next milestones
+
+- Xcode compilation/simulator tests are required before release. The initial Linux workspace cannot run the Apple SDK.
+- HealthKit supports selected read-only quantity samples and sleep stages, but vendor write support is not verified on a real device. No direct Oura, Hume, Stelo, Cronometer or Lumen API claims. See [integration spec](spec/integrations.md).
+- HealthKit sync is foreground and bounded; repeat Sync now to continue long histories. No background delivery or automatic refresh. Disconnect stops app reads, not system permissions. Existing cached records remain until deleted. Revocations are not detectable from empty reads.
+- The app loads a 90-day window ending on the selected day; the database/export retains all imported history. Imported file edits, full JSON restore, multi-source normalization/prioritization, individual source deletion, richer event overlays and experiments remain follow-up work.
+- Canonical display units are currently fixed (kg, mg/dL, g, mL, etc.). Sleep intervals group by ending date; totals are per source and can have incomplete/overlapping samples. No clinical thresholds, fasting targets, dietary goals or medication recommendations.
+- JSON exports are user-directed and include record provenance, not tokens; export restoration is not yet implemented. File protection does not protect data after it is exported. Storage is excluded from backups, allowing data loss on uninstall or device loss.
+- No TestFlight signing, distribution or on-device verification yet.
+
+## Technical references
+
+- [Apple: HealthKit authorization](https://developer.apple.com/documentation/healthkit/hkhealthstore/requestauthorization(toshare:read:))
+- [Apple: HKAnchoredObjectQuery](https://developer.apple.com/documentation/healthkit/hkanchoredobjectquery)
+- [Apple: HealthKit glucose samples](https://developer.apple.com/documentation/healthkit/hkquantitytypeidentifier/bloodglucose)
+- [Apple: HRV SDNN](https://developer.apple.com/documentation/healthkit/hkquantitytypeidentifier/heartratevariabilitysdnn)
+- [GRDB 7.5.0 release](https://github.com/groue/GRDB.swift/releases/tag/v7.5.0)
+
+## Bootstrap decisions to review
+
+- Deployment target iOS/iPadOS 17 and Swift 5 language mode with Xcode 16+ were chosen to support modern native components and GRDB 7.5.0.
+- Bundle identity is provisional until the developer account is configured.
+- No backup by default; explicit export is available but a restore flow is a priority follow-up.
+- HealthKit import is opt-in, per metric, and manual-first. Vendor names are source candidates, not diagnostic or interoperability claims.

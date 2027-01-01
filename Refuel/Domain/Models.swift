@@ -1,0 +1,187 @@
+import Foundation
+
+enum Domain: String, CaseIterable, Identifiable, Sendable {
+    case nutrition = "Nutrition", metabolic = "Metabolic", body = "Body composition"
+    case recovery = "Recovery", activity = "Activity"
+    var id: String { rawValue }
+    var icon: String {
+        switch self {
+        case .nutrition: "fork.knife"
+        case .metabolic: "waveform.path.ecg"
+        case .body: "scalemass"
+        case .recovery: "moon.stars"
+        case .activity: "figure.walk"
+        }
+    }
+}
+
+enum Aggregation: String, Sendable {
+    case sum = "Recorded total", mean = "Sample mean", latest = "Latest reading"
+    case duration = "Recorded duration"
+}
+
+enum Metric: String, CaseIterable, Identifiable, Codable, Sendable {
+    case energy, protein, fiber, carbohydrate, fat, water
+    case glucose, lumenScore, weight, bodyFat, leanMass
+    case restingHeartRate, hrvSDNN, sleep, steps, activeEnergy
+
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .energy: "Energy intake"
+        case .protein: "Protein"
+        case .fiber: "Fiber"
+        case .carbohydrate: "Carbohydrates"
+        case .fat: "Fat"
+        case .water: "Water"
+        case .glucose: "Glucose"
+        case .lumenScore: "Lumen reading"
+        case .weight: "Weight"
+        case .bodyFat: "Body fat estimate"
+        case .leanMass: "Lean mass estimate"
+        case .restingHeartRate: "Resting heart rate"
+        case .hrvSDNN: "HRV (SDNN)"
+        case .sleep: "Sleep"
+        case .steps: "Steps"
+        case .activeEnergy: "Active energy"
+        }
+    }
+    var domain: Domain {
+        switch self {
+        case .energy, .protein, .fiber, .carbohydrate, .fat, .water: .nutrition
+        case .glucose, .lumenScore: .metabolic
+        case .weight, .bodyFat, .leanMass: .body
+        case .restingHeartRate, .hrvSDNN, .sleep: .recovery
+        case .steps, .activeEnergy: .activity
+        }
+    }
+    var unit: String {
+        switch self {
+        case .energy, .activeEnergy: "kcal"
+        case .protein, .fiber, .carbohydrate, .fat: "g"
+        case .water: "mL"
+        case .glucose: "mg/dL"
+        case .lumenScore: "score (1–5)"
+        case .weight, .leanMass: "kg"
+        case .bodyFat: "%"
+        case .restingHeartRate: "bpm"
+        case .hrvSDNN: "ms"
+        case .sleep: "h"
+        case .steps: "steps"
+        }
+    }
+    var aggregation: Aggregation {
+        switch self {
+        case .energy, .protein, .fiber, .carbohydrate, .fat, .water, .steps, .activeEnergy: .sum
+        case .glucose, .restingHeartRate, .hrvSDNN: .mean
+        case .sleep: .duration
+        default: .latest
+        }
+    }
+    var allowsZero: Bool { [.energy, .protein, .fiber, .carbohydrate, .fat, .water, .steps, .activeEnergy].contains(self) }
+    func accepts(_ value: Double) -> Bool {
+        guard value.isFinite, value >= 0, value > 0 || allowsZero else { return false }
+        switch self {
+        case .bodyFat: return value <= 100
+        case .lumenScore: return (1...5).contains(value) && value.rounded() == value
+        case .sleep: return value <= 24
+        case .steps: return value.rounded() == value
+        default: return true
+        }
+    }
+    func display(_ value: Double) -> String {
+        value.formatted(.number.precision(.fractionLength(0...(self == .weight || self == .leanMass || self == .bodyFat || self == .sleep ? 1 : 0))))
+    }
+    var limitation: String {
+        switch self {
+        case .glucose: "Sample averages depend on sensor coverage; glucose does not measure fat loss or fasting effectiveness."
+        case .lumenScore: "Vendor-specific reading; not a direct measure of body-fat loss."
+        case .bodyFat, .leanMass: "Consumer-device estimates vary with measurement conditions."
+        case .hrvSDNN: "SDNN is a specific HRV method; not interchangeable with RMSSD."
+        case .sleep: "Sleep is grouped by recorded end date; overlapping intervals from the same source are counted once."
+        case .steps, .activeEnergy: "Source-specific recorded totals; overlapping samples or incomplete coverage can affect totals."
+        default: domain == .nutrition ? "Recorded intake may be incomplete; a total is not a measure of nutritional adequacy." : "Recorded observations may not cover the full period."
+        }
+    }
+}
+
+struct Observation: Codable, Identifiable, Hashable, Sendable {
+    var id: String
+    var metric: Metric
+    var value: Double
+    var unit: String
+    var start: Double
+    var end: Double?
+    var importedAt: Double
+    var sourceID: String
+    var sourceName: String
+    var origin: String
+    var timeZone: String?
+    var note: String?
+    var sourceVersion: String? = nil
+    var date: Date { Date(timeIntervalSince1970: start) }
+    var endDate: Date? { end.map { Date(timeIntervalSince1970: $0) } }
+    var groupingDate: Date { metric == .sleep ? endDate ?? date : date }
+
+    static func manual(metric: Metric, value: Double, date: Date, note: String? = nil, id: String = UUID().uuidString) -> Self {
+        .init(id: id, metric: metric, value: value, unit: metric.unit, start: date.timeIntervalSince1970,
+              end: nil, importedAt: Date().timeIntervalSince1970, sourceID: "manual", sourceName: "Manual",
+              origin: "manual", timeZone: TimeZone.current.identifier, note: note)
+    }
+    var isValid: Bool {
+        metric.accepts(value) && unit == metric.unit && start.isFinite && importedAt.isFinite &&
+        (end.map { $0.isFinite && $0 >= start } ?? true) &&
+        !id.isEmpty && !sourceID.isEmpty && !sourceName.isEmpty
+    }
+}
+
+enum EventKind: String, CaseIterable, Codable, Identifiable, Sendable {
+    case meal = "Meal", fasting = "Fasting interval", workout = "Workout", medication = "Medication note", symptom = "Symptom", note = "Note"
+    var id: String { rawValue }
+    var icon: String {
+        switch self {
+        case .meal: "fork.knife"
+        case .fasting: "clock"
+        case .workout: "figure.run"
+        case .medication: "cross.case"
+        case .symptom: "heart.text.square"
+        case .note: "note.text"
+        }
+    }
+}
+
+struct JournalEvent: Codable, Identifiable, Hashable, Sendable {
+    var id = UUID().uuidString
+    var kind: EventKind
+    var title: String
+    var start: Double
+    var end: Double?
+    var note: String
+    var timeZone = TimeZone.current.identifier
+    var date: Date { Date(timeIntervalSince1970: start) }
+    var endDate: Date? { end.map { Date(timeIntervalSince1970: $0) } }
+    var isValid: Bool {
+        !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && start.isFinite &&
+        (end.map { $0.isFinite && $0 > start } ?? (kind != .fasting))
+    }
+}
+
+struct ImportReport: Codable, Identifiable, Sendable {
+    var id = UUID().uuidString
+    var source: String
+    var completedAt = Date().timeIntervalSince1970
+    var inserted = 0
+    var duplicates = 0
+    var invalid = 0
+    var deleted = 0
+    var status = "Completed"
+    var summary: String { "\(inserted) added · \(duplicates) duplicates · \(invalid) invalid · \(deleted) removed" }
+}
+
+struct ExportBundle: Codable, Sendable {
+    var formatVersion = 1
+    var exportedAt = Date()
+    var observations: [Observation]
+    var events: [JournalEvent]
+}
+
