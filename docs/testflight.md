@@ -3,7 +3,7 @@
 ## Readiness gates
 
 1. Review the stacked changes in dependency order. Ensure simulator checks pass on the full tip and each PR.
-2. Run the unsigned Release archive check using `bash scripts/archive-ios.sh` on macOS/Xcode. The GitHub Actions workflow also verifies the generic iOS Release build for relevant PRs without credentials. This confirms archive structure, bundle identity, HealthKit read-purpose text and presence of the privacy manifest, not signing or App Store acceptance.
+2. Run the unsigned Release archive check using `bash scripts/archive-ios.sh` on macOS/Xcode. The GitHub Actions workflow also verifies the generic iOS Release build for relevant PRs without credentials. This confirms archive structure, bundle identity, both HealthKit purpose strings and presence of the privacy manifest, not signing or App Store acceptance.
 3. Confirm the registered bundle identifier (`app.therefuel.Refuel`), minimum OS (17), version and increasing build number. Use the Apple team associated with the app. Check Apple's current Xcode/SDK upload requirements before distributing.
 4. Run on a physical iPhone/iPad with HealthKit capability enabled before expanding beta testing. The first internal TestFlight installation enables this device acceptance step when a Mac is unavailable.
 
@@ -62,7 +62,7 @@ Under deployment branches and tags, select **Selected branches and tags** and ad
 
 ### 3. Configure an Apple team API key
 
-In [App Store Connect → Users and Access → Integrations](https://appstoreconnect.apple.com/access/integrations/api), use **Team Keys**, not an Individual Key (the latter cannot access provisioning endpoints). The account holder must already have API access or request it and review the terms. For upload-only automation, use a dedicated minimally privileged Team Key. In the initial Refuel rollout a Developer key authenticated and produced a signed archive, but distribution failed with `Cloud signing permission error` and missing distribution profiles. For temporary automatic cloud signing, the owner approved a separate **Refuel TestFlight Signing** Team Key with the Admin role; this key subsequently passed the Linux credential preflight. Full distribution success must still be verified. Admin has broad team-wide access, not just access to Refuel; use it only in the restricted environment, revoke it when no longer needed, and prefer a dedicated distribution certificate/profile with a lower-privilege upload key for ongoing CI. Apple does not allow editing Team Key access level after creation; a role change requires a new key and matching private file.
+In [App Store Connect → Users and Access → Integrations](https://appstoreconnect.apple.com/access/integrations/api), use **Team Keys**, not an Individual Key (the latter cannot access provisioning endpoints). The account holder must already have API access or request it and review the terms. For upload-only automation, use a dedicated minimally privileged Team Key. In the initial Refuel rollout a Developer key authenticated and produced a signed archive, but distribution failed with `Cloud signing permission error` and missing distribution profiles. For temporary automatic cloud signing, the owner approved a separate **Refuel TestFlight Signing** Team Key with the Admin role; this key subsequently passed the Linux credential preflight. The Admin key later produced a signed archive and reached Apple's server-side validation; successful TestFlight upload must still be verified. Admin has broad team-wide access, not just access to Refuel; use it only in the restricted environment, revoke it when no longer needed, and prefer a dedicated distribution certificate/profile with a lower-privilege upload key for ongoing CI. Apple does not allow editing Team Key access level after creation; a role change requires a new key and matching private file.
 
 Download the private `.p8` file once to a trusted location. Record the Issuer ID and Key ID. Add these four **environment secrets** to the protected GitHub environment (not organization or repository-level secrets):
 
@@ -115,6 +115,19 @@ The first successful check with the new Admin Team Key is [workflow run 53180978
 
 This proves the submitted key is valid and can authenticate to the intended app; it does not prove distribution signing permission or prove that a build has reached TestFlight. Complete those checks and record the installable build before declaring the initial release successful.
 
+### HealthKit privacy validation (2027-01-01)
+
+In [workflow run 53180978730, signing job 164696963164](https://github.com/therefuel/therefuel.app/actions/runs/53180978730/job/164696963164), Apple authentication and the signed archive succeeded, but export/upload was rejected because the generated app Info.plist lacked `NSHealthUpdateUsageDescription` (exit code 70). This is an app metadata validation error, not a credentials or runner problem.
+
+Both Debug and Release app configurations now provide:
+
+- `NSHealthShareUsageDescription`: Refuel reads the selected health measurements to help you explore your data privately on this device.
+- `NSHealthUpdateUsageDescription`: Refuel uses Apple Health for reading selected measurements for your private dashboard. Refuel does not write data to Apple Health.
+
+The HealthKit importer remains read-only (`requestAuthorization(toShare: [], read: types)`). Adding the purpose string does not grant write permissions or request access to write health data. Both `scripts/archive-ios.sh` and `scripts/publish-testflight.sh` now check that the built archive contains nonempty values for both purpose strings before attempting upload.
+
+The corrected deployment is [workflow run 53186320921](https://github.com/therefuel/therefuel.app/actions/runs/53186320921). Final export and device installation are not yet confirmed.
+
 ### Owner checklist (one-time, or when rotating keys)
 
 - [ ] Active Apple Developer membership; correct team selected in both Apple portals.
@@ -123,6 +136,7 @@ This proves the submitted key is valid and can authenticate to the intended app;
 - [ ] `internal-testflight` environment restricted to `beta/internal`; review/approval controls enabled where supported (verify actual settings, not just the workflow declaration).
 - [ ] All four environment secrets set; Team ID is the developer team identifier, Key ID belongs to the exact downloaded .p8, Issuer ID belongs to the same team.
 - [ ] Credential check green before retrying distribution; check matching commit and build number.
+- [ ] Both HealthKit purpose strings exist in the generated archive and accurately describe actual data access; no write authorization requested unless a future feature explicitly requires it.
 - [ ] Signed archive and export/upload green, Apple processing complete, internal group assigned, app installed on device.
 
 ### Portable setup tool (any iOS app and GitHub repository)
