@@ -220,3 +220,60 @@ extension Analytics {
         }
     }
 }
+
+struct ResearchSeries: Identifiable, Hashable {
+    let sourceID: String
+    let sourceName: String
+    let dateOnly: Bool
+    var id: String { sourceID + (dateOnly ? "|daily" : "|timed") }
+    var label: String { sourceName + (dateOnly ? " · daily totals" : " · timed records") }
+}
+
+struct ResearchWindow {
+    let summary: PeriodObservationSummary
+    let points: [DailyPoint]
+    let events: [JournalEvent]
+}
+
+struct ResearchComparison {
+    let baseline: ResearchWindow
+    let comparison: ResearchWindow
+}
+
+extension Analytics {
+    static func researchSeries(_ observations: [Observation], metric: Metric) -> [ResearchSeries] {
+        let records = observations.filter { $0.metric == metric && $0.isValid }
+        let grouped = Dictionary(grouping: records, by: { $0.sourceID + ($0.recordedDay == nil ? "|timed" : "|daily") })
+        return grouped.values.compactMap { values -> ResearchSeries? in
+            guard let last = values.max(by: { ($0.groupingDate, $0.id) < ($1.groupingDate, $1.id) }) else { return nil }
+            return ResearchSeries(sourceID: last.sourceID, sourceName: last.sourceName, dateOnly: last.recordedDay != nil)
+        }.sorted { ($0.label, $0.id) < ($1.label, $1.id) }
+    }
+
+    // Both windows must be within the loaded history and must not overlap.
+    // Each recorded day carries equal weight; missing days are not zero-filled.
+    static func researchComparison(_ observations: [Observation], events: [JournalEvent], metric: Metric,
+                                   series: ResearchSeries, baselineEnd: Date, comparisonEnd: Date,
+                                   days: Int, loadedThrough: Date, calendar: Calendar = .current) -> ResearchComparison? {
+        guard (1...45).contains(days),
+              let loadedEnd = calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: loadedThrough)),
+              let loadedStart = calendar.date(byAdding: .day, value: -90, to: loadedEnd),
+              let bEnd = calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: baselineEnd)),
+              let cEnd = calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: comparisonEnd)),
+              let bStart = calendar.date(byAdding: .day, value: -days, to: bEnd),
+              let cStart = calendar.date(byAdding: .day, value: -days, to: cEnd),
+              bStart >= loadedStart, bEnd <= cStart, cEnd <= loadedEnd else { return nil }
+        let records = observations.filter {
+            $0.metric == metric && $0.sourceID == series.sourceID && ($0.recordedDay != nil) == series.dateOnly
+        }
+        let points = dailyPoints(records, metric: metric, sourceID: series.sourceID, calendar: calendar)
+        func window(_ start: Date, _ end: Date) -> ResearchWindow {
+            let selected = points.filter { $0.date >= start && $0.date < end }
+            let average = selected.isEmpty ? nil : selected.reduce(0.0) { $0 + $1.value / Double(selected.count) }
+            let summary = PeriodObservationSummary(start: start, end: end, expectedDays: days, recordedDays: selected.count,
+                sampleCount: selected.reduce(0) { $0 + $1.sampleCount }, mean: average?.isFinite == true ? average : nil)
+            return ResearchWindow(summary: summary, points: selected, events: journalContext(events, from: start, to: end))
+        }
+        return ResearchComparison(baseline: window(bStart, bEnd), comparison: window(cStart, cEnd))
+    }
+}

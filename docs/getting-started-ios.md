@@ -91,3 +91,7 @@ Today includes journal event starts and actual measurement groups by local hour,
 ### Nutrition review
 
 Today prioritizes protein and fiber, then energy, carbohydrate, fat and water. Select one source and granularity (timed entries or date-only totals); Refuel never sums potentially duplicated data across them. The table shows the selected date's recorded sum, the average of available daily totals over seven calendar days, and the number of days with data per metric. The chart preserves gaps and explicit recorded zeros. These are records of intake, not evidence of adequacy, prescribed goals, deficits, or prompts to restrict intake.
+
+### Custom research comparison
+
+Trends → Compare custom periods opens an exploratory comparison for one metric, one source, and one granularity. Choose 3/7/14/30-day windows ending on different dates; non-overlap and full containment in the loaded 90-day lookback are validated. An adjacent-window shortcut resets both dates. The view shows each range's recorded-day mean, coverage, samples and journal context (including overlapping intervals). This is exploratory and not a saved experiment protocol, predictive model, medication comparison tool or causal analysis.

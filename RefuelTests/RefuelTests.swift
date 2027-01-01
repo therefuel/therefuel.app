@@ -341,4 +341,33 @@ final class RefuelTests: XCTestCase {
         XCTAssertNil(energy.average)
     }
 
+    func testResearchComparisonRejectsOverlapAndOutOfWindowAndSeparatesSources() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+        let end = try XCTUnwrap(LocalDay.date(for: "2026-01-14", timeZone: calendar.timeZone))
+        let baseline = try XCTUnwrap(calendar.date(byAdding: .day, value: -8, to: end))
+        var a = imported("baseline", metric: .weight, value: 80)
+        a.start = baseline.timeIntervalSince1970
+        var b = imported("comparison", metric: .weight, value: 81)
+        b.start = end.timeIntervalSince1970
+        var other = b
+        other.id = "other"
+        other.sourceID = "hk:other"
+        other.value = 100
+        let data = [a,b,other]
+        let source = try XCTUnwrap(Analytics.researchSeries(data, metric: .weight).first { $0.sourceID == a.sourceID })
+        let event = JournalEvent(kind: .note, title: "Context", start: b.start, end: nil, note: "")
+        let result = try XCTUnwrap(Analytics.researchComparison(data, events: [event], metric: .weight, series: source,
+            baselineEnd: baseline, comparisonEnd: end, days: 7, loadedThrough: end, calendar: calendar))
+        XCTAssertEqual(result.baseline.summary.mean, 80)
+        XCTAssertEqual(result.comparison.summary.mean, 81)
+        XCTAssertEqual(result.baseline.summary.recordedDays, 1)
+        XCTAssertEqual(result.comparison.events.map(\.id), [event.id])
+        XCTAssertNil(Analytics.researchComparison(data, events: [], metric: .weight, series: source,
+            baselineEnd: end, comparisonEnd: end, days: 7, loadedThrough: end, calendar: calendar))
+        let veryEarly = end.addingTimeInterval(-88 * 86400)
+        XCTAssertNil(Analytics.researchComparison(data, events: [], metric: .weight, series: source,
+            baselineEnd: veryEarly, comparisonEnd: end, days: 7, loadedThrough: end, calendar: calendar))
+    }
+
 }
