@@ -1,8 +1,17 @@
 import SwiftUI
+import UIKit
 
 enum Brand {
-    static let green = Color(red: 0.075, green: 0.65, blue: 0.42)
-    static let teal = Color(red: 0.02, green: 0.50, blue: 0.48)
+    static let green = Color(uiColor: UIColor { traits in
+        traits.userInterfaceStyle == .dark
+            ? UIColor(red: 0.30, green: 0.81, blue: 0.60, alpha: 1)
+            : UIColor(red: 0.03, green: 0.43, blue: 0.29, alpha: 1)
+    })
+    static let teal = Color(uiColor: UIColor { traits in
+        traits.userInterfaceStyle == .dark
+            ? UIColor(red: 0.32, green: 0.79, blue: 0.75, alpha: 1)
+            : UIColor(red: 0.01, green: 0.42, blue: 0.39, alpha: 1)
+    })
     static let evergreen = Color(red: 0.00, green: 0.18, blue: 0.16)
 }
 
@@ -56,18 +65,22 @@ struct ScreenLayout<Content: View>: View {
 
 struct ValueRow: View {
     @EnvironmentObject var model: AppModel
+    @Environment(\.dynamicTypeSize) private var dynamicType
     let metric: Metric
     let summary: SourceSummary
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
+        let layout = dynamicType.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+            : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 8))
+        layout {
             VStack(alignment: .leading, spacing: 3) {
                 Text(metric.title).font(.subheadline.weight(.medium))
                 Text("\(summary.sourceName) · \(summary.count) sample\(summary.count == 1 ? "" : "s")")
                     .font(.caption).foregroundStyle(.secondary)
             }
-            Spacer()
-            Text(metric.display(summary.value, units: model.displayUnits)).font(.title3.weight(.semibold)).monospacedDigit()
-            Text(metric.presentationUnit(model.displayUnits)).font(.caption).foregroundStyle(.secondary)
+            if !dynamicType.isAccessibilitySize { Spacer(minLength: 4) }
+            Text(metric.display(summary.value, units: model.displayUnits) + " " + metric.presentationUnit(model.displayUnits))
+                .font(.title3.weight(.semibold)).monospacedDigit()
+                .fixedSize(horizontal: false, vertical: true)
         }
         .accessibilityElement(children: .combine)
     }

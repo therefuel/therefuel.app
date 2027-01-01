@@ -3,45 +3,19 @@ import Charts
 
 struct TodayView: View {
     @EnvironmentObject var model: AppModel
+    @Environment(\.dynamicTypeSize) private var dynamicType
     @State private var add = false
     @State private var event = false
-    private let columns = [GridItem(.adaptive(minimum: 300), spacing: 14)]
+    private let columns = [GridItem(.adaptive(minimum: 260), spacing: 14)]
 
     var body: some View {
         ScreenLayout {
             header
             if model.busy { ProgressView().accessibilityLabel("Refreshing local data") }
-            Panel {
-                SectionHeading(title: "Recorded today", icon: "waveform.path.ecg")
-                HStack(alignment: .top, spacing: 20) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("\(Set(model.today.map(\.metric)).count)").font(.system(size: 38, weight: .semibold, design: .rounded)).monospacedDigit()
-                        Text("Metrics").font(.caption).foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("\(Set(model.today.map(\.sourceID)).count)").font(.system(size: 38, weight: .semibold, design: .rounded)).monospacedDigit()
-                        Text("Sources").font(.caption).foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("\(model.todayEvents.count)").font(.system(size: 38, weight: .semibold, design: .rounded)).monospacedDigit()
-                        Text("Journal entries").font(.caption).foregroundStyle(.secondary)
-                    }
-                }
-                Text("Coverage reflects recorded data, not a health score.")
-                    .font(.footnote).foregroundStyle(.secondary)
-                HStack {
-                    Button { add = true } label: { Label("Log reading", systemImage: "plus") }
-                        .buttonStyle(.borderedProminent)
-                    Button { event = true } label: { Label("Journal entry", systemImage: "square.and.pencil") }
-                        .buttonStyle(.bordered)
-                }
-                .disabled(model.busy)
-            }
+            quickEntry
             bodyReview
             NutritionReviewPanel(day: model.day, observations: model.observations)
-            LazyVGrid(columns: columns, alignment: .leading, spacing: 14) {
+            LazyVGrid(columns: dynamicType.isAccessibilitySize ? [GridItem(.flexible())] : columns, alignment: .leading, spacing: 14) {
                 ForEach(Domain.allCases.filter { $0 != .nutrition }) { domain in domainPanel(domain) }
             }
             DailyTimelinePanel(observations: model.today, events: model.todayEvents, day: model.day)
@@ -52,24 +26,102 @@ struct TodayView: View {
         .sheet(isPresented: $event) { EventEditor() }
     }
 
+    private var isToday: Bool { Calendar.current.isDateInToday(model.day) }
+
     private var header: some View {
         VStack(alignment: .leading, spacing: 14) {
-            HStack {
-                Label("Private · on device", systemImage: "lock.shield").font(.caption.weight(.medium))
-                Spacer()
-            }
-            Text("Your health, in context.")
+            Label("Private · on device", systemImage: "lock.shield").font(.caption.weight(.medium))
+            Text(isToday ? "Today" : model.day.formatted(date: .abbreviated, time: .omitted))
                 .font(.system(.largeTitle, design: .rounded, weight: .semibold))
                 .accessibilityAddTraits(.isHeader)
-            DatePicker("Viewing", selection: Binding(get: { model.day }, set: { date in Task { await model.selectDay(date) } }),
-                       in: ...Date(), displayedComponents: .date)
-                .tint(.white)
-                .disabled(model.busy)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 12) {
+                    dateNavigation
+                    Spacer()
+                    jumpToday
+                }
+                VStack(alignment: .leading, spacing: 10) {
+                    dateNavigation
+                    jumpToday
+                }
+            }
+            Text("\(Set(model.today.map(\.metric)).count) recorded metrics · \(Set(model.today.map(\.sourceID)).count) sources · \(model.todayEvents.count) journal entries")
+                .font(.caption)
+                .foregroundStyle(.white.opacity(0.93))
         }
         .foregroundStyle(.white)
-        .padding(22)
+        .padding(20)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(LinearGradient(colors: [Brand.evergreen, Color(red: 0.02, green: 0.35, blue: 0.30)], startPoint: .topLeading, endPoint: .bottomTrailing), in: RoundedRectangle(cornerRadius: 26))
+        .background(LinearGradient(colors: [Brand.evergreen, Color(red: 0.02, green: 0.32, blue: 0.27)], startPoint: .topLeading, endPoint: .bottomTrailing), in: RoundedRectangle(cornerRadius: 24))
+        .disabled(model.busy)
+    }
+
+    private var dateNavigation: some View {
+        Group {
+            if dynamicType.isAccessibilitySize {
+                VStack(alignment: .leading, spacing: 6) {
+                    daySelector
+                    HStack(spacing: 10) { previousDayButton; nextDayButton }
+                }
+            } else {
+                HStack(spacing: 6) {
+                    previousDayButton
+                    daySelector
+                    nextDayButton
+                }.fixedSize(horizontal: true, vertical: false)
+            }
+        }.buttonStyle(.plain)
+    }
+
+    private var previousDayButton: some View {
+        Button { moveDay(-1) } label: {
+            Image(systemName: "chevron.left").frame(minWidth: 44, minHeight: 44)
+        }.accessibilityLabel("Previous day")
+    }
+
+    private var nextDayButton: some View {
+        Button { moveDay(1) } label: {
+            Image(systemName: "chevron.right").frame(minWidth: 44, minHeight: 44)
+        }.accessibilityLabel("Next day").disabled(isToday)
+    }
+
+    private var daySelector: some View {
+        DatePicker("Choose viewed day", selection: Binding(get: { model.day }, set: { date in Task { await model.selectDay(date) } }),
+                   in: ...Date(), displayedComponents: .date)
+            .labelsHidden().accessibilityLabel("Choose viewed day")
+            .colorScheme(.dark).tint(.white)
+    }
+
+    private var jumpToday: some View {
+        Button("Today") { Task { await model.selectDay(Date()) } }
+            .buttonStyle(.bordered).tint(.white).disabled(isToday)
+    }
+
+    private func moveDay(_ offset: Int) {
+        guard let day = Calendar.current.date(byAdding: .day, value: offset, to: model.day),
+              day <= Date() else { return }
+        Task { await model.selectDay(day) }
+    }
+
+    private var quickEntry: some View {
+        Panel {
+            SectionHeading(title: "Add a record", icon: "plus.circle")
+            let layout = dynamicType.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
+                : AnyLayout(HStackLayout(spacing: 10))
+            layout {
+                Button { add = true } label: {
+                    Label("Log reading", systemImage: "plus").frame(maxWidth: .infinity)
+                }.buttonStyle(.borderedProminent)
+                Button { event = true } label: {
+                    Label("Journal entry", systemImage: "square.and.pencil").frame(maxWidth: .infinity)
+                }.buttonStyle(.bordered)
+            }
+            .disabled(model.busy)
+            if !isToday {
+                Text("New entries default to the current time. Adjust the recorded date in the editor for an earlier entry.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }
     }
 
     private var bodyReview: some View {
@@ -84,9 +136,11 @@ struct TodayView: View {
                     VStack(alignment: .leading, spacing: 8) {
                         Text(item.metric.title).font(.subheadline.weight(.semibold))
                         Text(item.sourceName).font(.caption).foregroundStyle(.secondary)
-                        HStack(alignment: .top, spacing: 18) {
+                        let layout = dynamicType.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12))
+                            : AnyLayout(HStackLayout(alignment: .top, spacing: 18))
+                        layout {
                             reviewColumn("Viewed 7 days", item.comparison.current, metric: item.metric)
-                            Spacer(minLength: 8)
+                            if !dynamicType.isAccessibilitySize { Spacer(minLength: 8) }
                             reviewColumn("Previous 7 days", item.comparison.previous, metric: item.metric)
                         }
                     }
@@ -241,6 +295,7 @@ struct DailyTimelinePanel: View {
 
 struct NutritionReviewPanel: View {
     @EnvironmentObject var model: AppModel
+    @Environment(\.dynamicTypeSize) private var dynamicType
     let day: Date
     let observations: [Observation]
     @State private var selectedSourceID: String?
@@ -258,6 +313,18 @@ struct NutritionReviewPanel: View {
                 Text(source.daily ? "Daily totals; meal times are not included." : "Totals of recorded entries from this source only.")
                     .font(.caption).foregroundStyle(.secondary)
                 let review = Analytics.nutritionReview(observations, source: source, endingOn: day)
+                if dynamicType.isAccessibilitySize {
+                    ForEach(review) { item in
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text(item.metric.title).font(.headline)
+                            Text("Viewed day").font(.caption)
+                            valueLabel(item.today, metric: item.metric)
+                            Text("7-day average · \(item.days.count) of 7 days").font(.caption)
+                            valueLabel(item.average, metric: item.metric)
+                        }
+                        Divider()
+                    }
+                } else {
                 Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 12) {
                     GridRow {
                         Text("Nutrient").font(.caption).foregroundStyle(.secondary)
@@ -278,6 +345,7 @@ struct NutritionReviewPanel: View {
                             }
                         }
                     }
+                }
                 }
                 Divider()
                 Picker("Show trend", selection: $chartMetric) {
