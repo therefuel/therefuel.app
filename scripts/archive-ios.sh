@@ -24,6 +24,9 @@ test -f "$app/PrivacyInfo.xcprivacy"
 test -x "$app/Refuel"
 bundle_id=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Info.plist")
 [[ "$bundle_id" == "app.therefuel.Refuel" ]]
-/usr/libexec/PlistBuddy -c 'Print :NSHealthShareUsageDescription' "$app/Info.plist"
+for purpose in NSHealthShareUsageDescription NSHealthUpdateUsageDescription; do
+  value=$(/usr/libexec/PlistBuddy -c "Print :$purpose" "$app/Info.plist")
+  [[ -n "$value" ]] || { echo "Missing $purpose in archived app." >&2; exit 1; }
+done
 echo "Unsigned device Release archive verified: $archive"
 echo "For an installable build, use your Apple developer team and a signed archive."
