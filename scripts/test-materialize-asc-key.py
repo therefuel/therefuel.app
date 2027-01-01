@@ -13,11 +13,14 @@ module = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(module)
 
 # Synthetic placeholder for format tests; never a real credential.
-pem = b"-----BEGIN PRIVATE KEY-----\nsynthetic-placeholder\n-----END PRIVATE KEY-----\n"
+pem = b"-----BEGIN PRIVATE KEY-----\nc3ludGhldGljLXBsYWNlaG9sZGVy\n-----END PRIVATE KEY-----\n"
 encoded = base64.b64encode(pem).decode()
 assert module.normalize_key(pem.decode()) == pem
 assert module.normalize_key(encoded) == pem
 assert module.normalize_key("\n".join(encoded[i:i + 20] for i in range(0, len(encoded), 20))) == pem
+assert module.normalize_key("\ufeff" + pem.decode().replace("\n", " ")) == pem
+assert module.normalize_key(pem.decode().replace("\n", "\r")) == pem
+assert module.normalize_key(pem.decode().replace("\n", "")) == pem
 for invalid in ("AuthKey_EXAMPLE.p8", base64.b64encode(b"AuthKey_EXAMPLE.p8").decode(), "1234567890", "not-base64!"):
     try:
         module.normalize_key(invalid)
