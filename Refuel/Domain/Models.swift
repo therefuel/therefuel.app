@@ -119,9 +119,17 @@ struct Observation: Codable, Identifiable, Hashable, Sendable {
     var timeZone: String?
     var note: String?
     var sourceVersion: String? = nil
+    // A date-only source observation has no known time of day.
+    var recordedDay: String? = nil
     var date: Date { Date(timeIntervalSince1970: start) }
     var endDate: Date? { end.map { Date(timeIntervalSince1970: $0) } }
-    var groupingDate: Date { metric == .sleep ? endDate ?? date : date }
+    var groupingDate: Date { groupingDate(in: .current) }
+    func groupingDate(in calendar: Calendar) -> Date {
+        if let recordedDay, let localDate = LocalDay.date(for: recordedDay, timeZone: calendar.timeZone) {
+            return localDate
+        }
+        return metric == .sleep ? endDate ?? date : date
+    }
 
     static func manual(metric: Metric, value: Double, date: Date, note: String? = nil, id: String = UUID().uuidString) -> Self {
         .init(id: id, metric: metric, value: value, unit: metric.unit, start: date.timeIntervalSince1970,
@@ -131,7 +139,9 @@ struct Observation: Codable, Identifiable, Hashable, Sendable {
     var isValid: Bool {
         metric.accepts(value) && unit == metric.unit && start.isFinite && importedAt.isFinite &&
         (end.map { $0.isFinite && $0 >= start } ?? true) &&
-        !id.isEmpty && !sourceID.isEmpty && !sourceName.isEmpty
+        !id.isEmpty && !sourceID.isEmpty && !sourceName.isEmpty &&
+        (recordedDay.map { LocalDay.date(for: $0, timeZone: TimeZone(secondsFromGMT: 0)!) != nil &&
+            metric.domain == .nutrition && origin == "file" && end == nil } ?? true)
     }
 }
 
@@ -171,11 +181,12 @@ struct ImportReport: Codable, Identifiable, Sendable {
     var source: String
     var completedAt = Date().timeIntervalSince1970
     var inserted = 0
+    var updated = 0
     var duplicates = 0
     var invalid = 0
     var deleted = 0
     var status = "Completed"
-    var summary: String { "\(inserted) added · \(duplicates) duplicates · \(invalid) invalid · \(deleted) removed" }
+    var summary: String { "\(inserted) added · \(updated) updated · \(duplicates) duplicates · \(invalid) invalid · \(deleted) removed" }
 }
 
 struct ExportBundle: Codable, Sendable {
@@ -246,5 +257,28 @@ struct RestoreResult: Sendable {
 
     var description: String {
         "\(observationsAdded) measurements restored · \(eventsAdded) journal entries restored · \(existingIDsSkipped) existing IDs skipped"
+    }
+}
+
+// Daily summaries retain the source's Gregorian calendar date rather than
+// inventing a meal time or allowing travel across timezones to shift the day.
+enum LocalDay {
+    static func date(for key: String, timeZone: TimeZone) -> Date? {
+        let pieces = key.split(separator: "-", omittingEmptySubsequences: false)
+        guard pieces.count == 3, pieces[0].count == 4, pieces[1].count == 2, pieces[2].count == 2,
+              let year = Int(pieces[0]), let month = Int(pieces[1]), let day = Int(pieces[2]),
+              (1...9999).contains(year) else { return nil }
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = timeZone
+        guard let date = calendar.date(from: DateComponents(year: year, month: month, day: day, hour: 12)),
+              self.key(for: date, timeZone: timeZone) == key else { return nil }
+        return date
+    }
+
+    static func key(for date: Date, timeZone: TimeZone) -> String {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = timeZone
+        let components = calendar.dateComponents([.year, .month, .day], from: date)
+        return String(format: "%04d-%02d-%02d", components.year ?? 0, components.month ?? 0, components.day ?? 0)
     }
 }

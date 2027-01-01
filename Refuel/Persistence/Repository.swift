@@ -45,18 +45,28 @@ actor Repository {
                 CREATE TABLE anchors (metric TEXT PRIMARY KEY NOT NULL, payload BLOB NOT NULL);
                 """)
         }
+        migrations.registerMigration("v2-daily-nutrition") { db in
+            try db.execute(sql: """
+                ALTER TABLE observations ADD COLUMN recordedDay TEXT;
+                ALTER TABLE importReports ADD COLUMN updated INTEGER NOT NULL DEFAULT 0;
+                CREATE INDEX observation_recorded_day ON observations(recordedDay);
+                """)
+        }
         try migrations.migrate(db)
     }
 
     func observations(from: Date, to: Date) throws -> [Observation] {
         let a = from.timeIntervalSince1970, b = to.timeIntervalSince1970
+        let startDay = LocalDay.key(for: from, timeZone: .current)
+        let endDay = LocalDay.key(for: to, timeZone: .current)
         return try db.read { db in
             try Observation.fetchAll(db, sql: """
                 SELECT * FROM observations WHERE
-                (metric = 'sleep' AND coalesce(end, start) >= ? AND coalesce(end, start) < ?)
-                OR (metric != 'sleep' AND start >= ? AND start < ?)
+                (recordedDay IS NOT NULL AND recordedDay >= ? AND recordedDay < ?)
+                OR (recordedDay IS NULL AND metric = 'sleep' AND coalesce(end, start) >= ? AND coalesce(end, start) < ?)
+                OR (recordedDay IS NULL AND metric != 'sleep' AND start >= ? AND start < ?)
                 ORDER BY start ASC
-                """, arguments: [a, b, a, b])
+                """, arguments: [startDay, endDay, a, b, a, b])
         }
     }
 
@@ -96,7 +106,7 @@ actor Repository {
     // One transaction includes all changes AND the checkpoint. Duplicate IDs are stable.
     // Source deletion clears anchors, so explicit reconnection can reimport.
     func applyImport(_ observations: [Observation], source: String, deletedIDs: [String] = [],
-                     checkpoint: (Metric, Data)? = nil, invalid: Int = 0) throws -> ImportReport {
+                     checkpoint: (Metric, Data)? = nil, invalid: Int = 0, replaceDailyNutrition: Bool = false) throws -> ImportReport {
         try db.write { db in
             var report = ImportReport(source: source, invalid: invalid)
             for sample in observations {
@@ -104,8 +114,21 @@ actor Repository {
                     report.invalid += 1
                     continue
                 }
-                if try Observation.fetchOne(db, key: sample.id) != nil { report.duplicates += 1 }
-                else { try sample.insert(db); report.inserted += 1 }
+                if let existing = try Observation.fetchOne(db, key: sample.id) {
+                    if replaceDailyNutrition && source == "Cronometer Daily Nutrition" &&
+                        sample.sourceID == CronometerDailyImporter.sourceID && existing.sourceID == sample.sourceID &&
+                        existing.origin == "file" && existing.metric == sample.metric &&
+                        sample.recordedDay != nil && existing.recordedDay == sample.recordedDay &&
+                        existing.value != sample.value {
+                        try sample.update(db)
+                        report.updated += 1
+                    } else {
+                        report.duplicates += 1
+                    }
+                } else {
+                    try sample.insert(db)
+                    report.inserted += 1
+                }
             }
             for id in deletedIDs {
                 try db.execute(sql: "DELETE FROM observations WHERE id = ? AND origin = 'healthkit'", arguments: [id])
@@ -163,8 +186,11 @@ actor Repository {
         guard ["healthkit", "file"].contains(kind) else { throw RepositoryError.invalidRecord }
         try db.write { db in
             try db.execute(sql: "DELETE FROM observations WHERE origin = ?", arguments: [kind])
-            let source = kind == "healthkit" ? "Apple Health" : "CSV"
-            try db.execute(sql: "DELETE FROM importReports WHERE source = ?", arguments: [source])
+            if kind == "healthkit" {
+                try db.execute(sql: "DELETE FROM importReports WHERE source = 'Apple Health'")
+            } else {
+                try db.execute(sql: "DELETE FROM importReports WHERE source IN ('CSV', 'Cronometer Daily Nutrition')")
+            }
             if kind == "healthkit" { try db.execute(sql: "DELETE FROM anchors") }
         }
     }

@@ -163,4 +163,41 @@ final class RefuelTests: XCTestCase {
             guard let backupError = error as? BackupError, case .unsupportedVersion = backupError else { return XCTFail("Unexpected error: \(error)") }
         }
     }
+
+    func testCronometerDailyImportKeepsDateAndMissingness() throws {
+        let csv = """
+        Date,Energy (kJ),Protein (g),Fiber (g),Net Carbs (g),Fat (g)
+        2026-01-01,418.4,12,,24,0
+        2026-01-02,,18,5,20,7
+        """
+        let parsed = try CronometerDailyImporter.parse(Data(csv.utf8), timeZone: TimeZone(secondsFromGMT: -3600 * 8)!)
+        XCTAssertTrue(parsed.dailyNutrition)
+        XCTAssertEqual(parsed.rowCount, 2)
+        XCTAssertEqual(parsed.records.count, 6)
+        XCTAssertFalse(parsed.records.contains { $0.metric == .carbohydrate })
+        XCTAssertFalse(parsed.records.contains { $0.metric == .fiber && $0.recordedDay == "2026-01-01" })
+        XCTAssertEqual(parsed.records.first { $0.metric == .energy }?.value ?? -1, 100, accuracy: 0.001)
+        let record = try XCTUnwrap(parsed.records.first { $0.metric == .protein })
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 3600 * 14)!
+        XCTAssertEqual(LocalDay.key(for: record.groupingDate(in: calendar), timeZone: calendar.timeZone), record.recordedDay)
+        XCTAssertThrowsError(try CronometerDailyImporter.parse(Data("Date,Protein (g)\n2026-01-01,10\n2026-01-01,20".utf8)))
+        XCTAssertNil(LocalDay.date(for: "2026-02-30", timeZone: .current))
+    }
+
+    func testCronometerCorrectedDailyTotalsUpdateInPlace() async throws {
+        let db = try Repository(path: ":memory:")
+        let first = try CronometerDailyImporter.parse(Data("Date,Protein (g)\n2026-01-01,12".utf8))
+        let changed = try CronometerDailyImporter.parse(Data("Date,Protein (g)\n2026-01-01,15".utf8))
+        let a = try await db.applyImport(first.records, source: "Cronometer Daily Nutrition", replaceDailyNutrition: true)
+        let b = try await db.applyImport(changed.records, source: "Cronometer Daily Nutrition", replaceDailyNutrition: true)
+        let c = try await db.applyImport(changed.records, source: "Cronometer Daily Nutrition", replaceDailyNutrition: true)
+        XCTAssertEqual(a.inserted, 1)
+        XCTAssertEqual(b.updated, 1)
+        XCTAssertEqual(c.duplicates, 1)
+        let bundle = try await db.export()
+        XCTAssertEqual(bundle.observations.count, 1)
+        XCTAssertEqual(bundle.observations.first?.value, 15)
+        XCTAssertEqual(bundle.observations.first?.recordedDay, "2026-01-01")
+    }
 }

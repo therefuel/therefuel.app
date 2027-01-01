@@ -39,6 +39,7 @@ struct SourcesView: View {
     @State private var importFile = false
     @State private var preview: LocalImportPreview?
     @State private var importingBackup = false
+    @State private var importingCronometer = false
     @State private var exportFile = false
     @State private var document: JSONFile?
     @State private var deleteScope: DeletionScope = .all
@@ -75,7 +76,12 @@ struct SourcesView: View {
                 SectionHeading(title: "File imports", icon: "doc.badge.plus")
                 Text("Import Refuel-format measurement CSVs with a preview and duplicate detection.")
                     .font(.footnote).foregroundStyle(.secondary)
-                Button { importingBackup = false; importFile = true } label: { Label("Choose CSV file", systemImage: "folder") }.buttonStyle(.borderedProminent)
+                Button { importingBackup = false; importingCronometer = false; importFile = true } label: { Label("Choose CSV file", systemImage: "folder") }.buttonStyle(.borderedProminent)
+                Button { importingBackup = false; importingCronometer = true; importFile = true } label: {
+                    Label("Import Cronometer daily nutrition", systemImage: "fork.knife")
+                }.buttonStyle(.bordered)
+                Text("In Cronometer on the web: Account → Account Data → Export Data → Daily Nutrition. Disable diary group rows. Refuel reads supported daily totals, not meal times.")
+                    .font(.footnote).foregroundStyle(.secondary)
                 DisclosureGroup("CSV format") {
                     Text("metric,value,unit,timestamp,source,external_id").font(.system(.caption, design: .monospaced)).textSelection(.enabled)
                     Text("Use a metric key and its canonical unit, an ISO 8601 timestamp with offset, and a consistent source label. An external ID is optional.")
@@ -85,7 +91,7 @@ struct SourcesView: View {
                     ForEach(Metric.allCases) { metric in
                         Text("\(metric.rawValue) · \(metric.unit)").font(.caption).textSelection(.enabled)
                     }
-                    Text("Vendor-specific Cronometer export conversion is not yet implemented.")
+                    Text("Cronometer daily exports use their dedicated import option. Only recognized unit-labelled columns are imported.")
                         .font(.caption).foregroundStyle(.secondary)
                 }.font(.subheadline)
             }
@@ -94,7 +100,7 @@ struct SourcesView: View {
                 vendor("Stelo", "Glucose via Apple Health if shared")
                 vendor("Hume", "Body measurements via Apple Health if shared")
                 vendor("Oura", "Supported Apple Health samples only")
-                vendor("Cronometer", "Refuel-format CSV conversion or Apple Health if shared")
+                vendor("Cronometer", "Daily Nutrition CSV or Apple Health if shared")
                 vendor("Lumen", "Manual Lumen reading in Today")
                 Text("Direct vendor APIs are not connected in this build. Availability is not guaranteed by Refuel.")
                     .font(.caption).foregroundStyle(.secondary)
@@ -132,7 +138,7 @@ struct SourcesView: View {
                     .font(.footnote).foregroundStyle(.secondary)
                 Button { confirmExport = true } label: { Label("Export local records (JSON)", systemImage: "square.and.arrow.up") }
                     .buttonStyle(.bordered)
-                Button { importingBackup = true; importFile = true } label: { Label("Restore Refuel JSON archive", systemImage: "archivebox") }
+                Button { importingBackup = true; importingCronometer = false; importFile = true } label: { Label("Restore Refuel JSON archive", systemImage: "archivebox") }
                     .buttonStyle(.bordered)
                 Text("Restore inserts missing records without replacing existing edits. Apple Health access and sync checkpoints are not restored.")
                     .font(.caption).foregroundStyle(.secondary)
@@ -153,11 +159,15 @@ struct SourcesView: View {
                         Section("Import preview") {
                             LabeledContent("Rows", value: String(csv.rowCount))
                             LabeledContent("Valid candidates", value: String(csv.records.count))
-                            LabeledContent("Invalid rows (skipped)", value: String(csv.invalid))
+                            LabeledContent("Invalid entries (skipped)", value: String(csv.invalid))
                             if let first = csv.firstDate, let last = csv.lastDate {
                                 Text("\(first.formatted(date: .abbreviated, time: .omitted)) – \(last.formatted(date: .abbreviated, time: .omitted))")
                             }
-                            Text("Existing matching IDs will be skipped. No records are saved until you confirm.").font(.footnote)
+                            if csv.dailyNutrition {
+                                Text("Matching Cronometer day/metric totals will be updated if changed. Blank cells stay missing. Totals remain separate from Apple Health and do not indicate meal times or complete intake.").font(.footnote)
+                            } else {
+                                Text("Existing matching IDs will be skipped. No records are saved until you confirm.").font(.footnote)
+                            }
                         }
                         Section("Sources") {
                             ForEach(Array(Set(csv.records.map(\.sourceName))).sorted(), id: \.self) { Text($0) }
@@ -196,6 +206,7 @@ struct SourcesView: View {
             case let .success(url):
                 parsing = true
                 let backup = importingBackup
+                let cronometer = importingCronometer
                 Task {
                     defer { parsing = false }
                     do {
@@ -208,10 +219,13 @@ struct SourcesView: View {
                                 return .backup(try BackupPreview.parse(Data(contentsOf: url)))
                             }
                             guard size <= 10_000_000 else { throw CSVError.tooLarge }
-                            return .csv(try CSVImporter.parse(Data(contentsOf: url)))
+                            let data = try Data(contentsOf: url)
+                            if cronometer { return .csv(try CronometerDailyImporter.parse(data)) }
+                            return .csv(try CSVImporter.parse(data))
                         }.value
                         preview = candidate
                     } catch let error as CSVError { model.error = error.localizedDescription }
+                    catch let error as CronometerImportError { model.error = error.localizedDescription }
                     catch let error as BackupError { model.error = error.localizedDescription }
                     catch { model.error = "Could not read the selected file." }
                 }
