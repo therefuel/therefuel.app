@@ -49,7 +49,7 @@ struct TrendsView: View {
                 HStack(alignment: .firstTextBaseline) {
                     Text(metric.title).font(.title2.weight(.semibold))
                     Spacer()
-                    Text(metric.unit).foregroundStyle(.secondary).font(.caption)
+                    Text(metric.presentationUnit(model.displayUnits)).foregroundStyle(.secondary).font(.caption)
                 }
                 Text("\(start.formatted(date: .abbreviated, time: .omitted)) – \(model.day.formatted(date: .abbreviated, time: .omitted))")
                     .font(.caption).foregroundStyle(.secondary)
@@ -58,7 +58,7 @@ struct TrendsView: View {
                 } else {
                     if metric == .glucose {
                         Chart(raw) { item in
-                            PointMark(x: .value("Time", item.date), y: .value(metric.unit, item.value))
+                            PointMark(x: .value("Time", item.date), y: .value(metric.presentationUnit(model.displayUnits), metric.presentationValue(item.value, units: model.displayUnits)))
                                 .foregroundStyle(Brand.teal)
                                 .symbolSize(12)
                         }
@@ -69,10 +69,10 @@ struct TrendsView: View {
                     } else {
                         Chart(visible) { point in
                             if metric.aggregation == .sum || metric.aggregation == .duration {
-                                BarMark(x: .value("Day", point.date, unit: .day), y: .value(metric.unit, point.value))
+                                BarMark(x: .value("Day", point.date, unit: .day), y: .value(metric.presentationUnit(model.displayUnits), metric.presentationValue(point.value, units: model.displayUnits)))
                                     .foregroundStyle(Brand.green.gradient)
                             } else {
-                                PointMark(x: .value("Day", point.date, unit: .day), y: .value(metric.unit, point.value))
+                                PointMark(x: .value("Day", point.date, unit: .day), y: .value(metric.presentationUnit(model.displayUnits), metric.presentationValue(point.value, units: model.displayUnits)))
                                     .foregroundStyle(Brand.teal)
                                     .symbolSize(45)
                             }
@@ -109,7 +109,7 @@ struct TrendsView: View {
                                 Text("\(item.sourceName) · \(item.origin)").font(.caption).foregroundStyle(.secondary)
                             }
                             Spacer()
-                            Text("\(metric.display(item.value)) \(metric.unit)").monospacedDigit().font(.subheadline.weight(.semibold))
+                            Text("\(metric.display(item.value, units: model.displayUnits)) \(metric.presentationUnit(model.displayUnits))").monospacedDigit().font(.subheadline.weight(.semibold))
                         }
                     }
                     if raw.count > 20 { Text("Showing the 20 most recent samples. Export for the complete history.").font(.caption).foregroundStyle(.secondary) }
@@ -136,7 +136,7 @@ struct TrendsView: View {
         VStack(alignment: .leading, spacing: 4) {
             Text(title).font(.caption).foregroundStyle(.secondary)
             if points.isEmpty { Text("No data").font(.headline) }
-            else { Text(metric.display(points.reduce(0) { $0 + $1.value } / Double(points.count)) + " " + metric.unit).font(.headline).monospacedDigit() }
+            else { Text(metric.display(points.reduce(0) { $0 + $1.value } / Double(points.count), units: model.displayUnits) + " " + metric.presentationUnit(model.displayUnits)).font(.headline).monospacedDigit() }
             Text("\(points.count) recorded days").font(.caption).foregroundStyle(.secondary)
         }
     }

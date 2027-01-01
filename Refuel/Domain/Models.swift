@@ -20,6 +20,15 @@ enum Aggregation: String, Sendable {
     case duration = "Recorded duration"
 }
 
+// Display-only preference; persisted observations, file imports and exports
+// always retain their canonical metric units.
+enum DisplayUnits: String, CaseIterable, Identifiable, Sendable {
+    case metric = "Metric"
+    case us = "US customary"
+    var id: String { rawValue }
+    static var preferred: Self { Locale.current.measurementSystem == .us ? .us : .metric }
+}
+
 enum Metric: String, CaseIterable, Identifiable, Codable, Sendable {
     case energy, protein, fiber, carbohydrate, fat, water
     case glucose, lumenScore, weight, bodyFat, leanMass
@@ -92,6 +101,35 @@ enum Metric: String, CaseIterable, Identifiable, Codable, Sendable {
     func display(_ value: Double) -> String {
         value.formatted(.number.precision(.fractionLength(0...(self == .weight || self == .leanMass || self == .bodyFat || self == .sleep ? 1 : 0))))
     }
+    func presentationUnit(_ units: DisplayUnits) -> String {
+        if units == .us {
+            if self == .weight || self == .leanMass { return "lb" }
+            if self == .water { return "fl oz (US)" }
+        }
+        return unit
+    }
+
+    func presentationValue(_ canonical: Double, units: DisplayUnits) -> Double {
+        if units == .us {
+            if self == .weight || self == .leanMass { return canonical * 2.2046226218487757 }
+            if self == .water { return canonical / 29.5735295625 }
+        }
+        return canonical
+    }
+
+    func canonicalValue(_ presented: Double, units: DisplayUnits) -> Double {
+        if units == .us {
+            if self == .weight || self == .leanMass { return presented / 2.2046226218487757 }
+            if self == .water { return presented * 29.5735295625 }
+        }
+        return presented
+    }
+
+    func display(_ canonical: Double, units: DisplayUnits) -> String {
+        presentationValue(canonical, units: units).formatted(.number.precision(.fractionLength(
+            0...((self == .weight || self == .leanMass || self == .bodyFat || self == .sleep || (self == .water && units == .us)) ? 1 : 0))))
+    }
+
     var limitation: String {
         switch self {
         case .glucose: "Sample averages depend on sensor coverage; glucose does not measure fat loss or fasting effectiveness."

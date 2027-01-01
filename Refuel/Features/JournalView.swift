@@ -56,7 +56,7 @@ struct JournalView: View {
                             if let note = item.note, !note.isEmpty { Text(note).font(.footnote) }
                         }
                         Spacer()
-                        Text("\(item.metric.display(item.value)) \(item.unit)").monospacedDigit()
+                        Text("\(item.metric.display(item.value, units: model.displayUnits)) \(item.metric.presentationUnit(model.displayUnits))").monospacedDigit()
                         Menu {
                             Button("Edit", systemImage: "pencil") { sheet = .observation(item) }
                             Button("Delete", systemImage: "trash", role: .destructive) { deleteObservation = item }
@@ -100,6 +100,8 @@ struct ObservationEditor: View {
     @State private var text: String
     @State private var date: Date
     @State private var note: String
+    @State private var initialized = false
+    @State private var initialText = ""
 
     init(existing: Observation? = nil) {
         self.existing = existing
@@ -114,7 +116,12 @@ struct ObservationEditor: View {
         formatter.numberStyle = .decimal
         return Double(text) ?? formatter.number(from: text)?.doubleValue
     }
-    private var valid: Bool { numeric.map(metric.accepts) ?? false }
+    private var canonical: Double? {
+        if let existing, existing.metric == metric, initialized, text == initialText { return existing.value }
+        guard let numeric else { return nil }
+        return metric.canonicalValue(numeric, units: model.displayUnits)
+    }
+    private var valid: Bool { canonical.map(metric.accepts) ?? false }
 
     var body: some View {
         NavigationStack {
@@ -125,7 +132,7 @@ struct ObservationEditor: View {
                     }
                     HStack {
                         TextField("Value", text: $text).keyboardType(.decimalPad)
-                        Text(metric.unit).foregroundStyle(.secondary)
+                        Text(metric.presentationUnit(model.displayUnits)).foregroundStyle(.secondary)
                     }
                     DatePicker("Recorded at", selection: $date, in: ...Date())
                     if !text.isEmpty && !valid { Text("Enter a valid value for this metric.").foregroundStyle(.secondary) }
@@ -133,14 +140,23 @@ struct ObservationEditor: View {
                 Section("Optional context") { TextField("Note", text: $note, axis: .vertical).lineLimit(3...6) }
                 Section { Text(metric.limitation).font(.footnote).foregroundStyle(.secondary) }
             }
+            .onAppear {
+                guard !initialized else { return }
+                if let existing {
+                    text = existing.metric.presentationValue(existing.value, units: model.displayUnits)
+                        .formatted(.number.grouping(.never).precision(.fractionLength(0...3)))
+                }
+                initialText = text
+                initialized = true
+            }
             .navigationTitle(existing == nil ? "Log reading" : "Edit reading")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Save") {
-                        guard let numeric else { return }
-                        let record = Observation.manual(metric: metric, value: numeric, date: date, note: note,
+                        guard let canonical else { return }
+                        let record = Observation.manual(metric: metric, value: canonical, date: date, note: note,
                                                         id: existing?.id ?? UUID().uuidString)
                         Task { if await model.save(record) { dismiss() } }
                     }.disabled(!valid || model.busy)
