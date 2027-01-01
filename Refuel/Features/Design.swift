@@ -55,6 +55,7 @@ struct ScreenLayout<Content: View>: View {
 }
 
 struct ValueRow: View {
+    @EnvironmentObject var model: AppModel
     let metric: Metric
     let summary: SourceSummary
     var body: some View {
@@ -65,8 +66,8 @@ struct ValueRow: View {
                     .font(.caption).foregroundStyle(.secondary)
             }
             Spacer()
-            Text(metric.display(summary.value)).font(.title3.weight(.semibold)).monospacedDigit()
-            Text(metric.unit).font(.caption).foregroundStyle(.secondary)
+            Text(metric.display(summary.value, units: model.displayUnits)).font(.title3.weight(.semibold)).monospacedDigit()
+            Text(metric.presentationUnit(model.displayUnits)).font(.caption).foregroundStyle(.secondary)
         }
         .accessibilityElement(children: .combine)
     }

@@ -200,4 +200,17 @@ final class RefuelTests: XCTestCase {
         XCTAssertEqual(bundle.observations.first?.value, 15)
         XCTAssertEqual(bundle.observations.first?.recordedDay, "2026-01-01")
     }
+
+    func testDisplayUnitsRoundTripWithoutChangingCanonicalData() {
+        let kg = 80.0
+        let pounds = Metric.weight.presentationValue(kg, units: .us)
+        XCTAssertEqual(pounds, 176.369809747902, accuracy: 0.00001)
+        XCTAssertEqual(Metric.weight.canonicalValue(pounds, units: .us), kg, accuracy: 0.000001)
+        XCTAssertEqual(Metric.water.presentationValue(29.5735295625, units: .us), 1, accuracy: 0.000001)
+        XCTAssertEqual(Metric.water.canonicalValue(1, units: .us), 29.5735295625, accuracy: 0.000001)
+        XCTAssertEqual(Metric.glucose.presentationValue(100, units: .us), 100)
+        XCTAssertEqual(Metric.weight.unit, "kg")
+        XCTAssertEqual(Metric.weight.presentationUnit(.us), "lb")
+        XCTAssertEqual(Metric.weight.presentationUnit(.metric), "kg")
+    }
 }

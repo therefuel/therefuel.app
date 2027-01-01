@@ -133,6 +133,14 @@ struct SourcesView: View {
                 }
             }
             Panel {
+                SectionHeading(title: "Display preferences", icon: "slider.horizontal.3")
+                Picker("Units", selection: $model.displayUnits) {
+                    ForEach(DisplayUnits.allCases) { Text($0.rawValue).tag($0) }
+                }.pickerStyle(.segmented)
+                Text("US customary displays weight and lean mass in pounds, and water in US fluid ounces. Nutrition stays in grams/kcal and glucose in mg/dL. Stored data and exports always use canonical units.")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
+            Panel {
                 SectionHeading(title: "Privacy & data", icon: "lock.shield")
                 Text("No Refuel account, backend, analytics SDK or cloud sync. The database uses iOS file protection and is excluded from device backups. Export to keep a copy; exported files may not have the same protection.")
                     .font(.footnote).foregroundStyle(.secondary)

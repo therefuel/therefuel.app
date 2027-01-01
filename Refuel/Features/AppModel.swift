@@ -11,6 +11,9 @@ final class AppModel: ObservableObject {
     @Published var ready = false
     @Published var error: String?
     @Published var status: String?
+    @Published var displayUnits: DisplayUnits = .preferred {
+        didSet { UserDefaults.standard.set(displayUnits.rawValue, forKey: "displayUnits") }
+    }
     @Published var healthMetrics: Set<Metric> = [] {
         didSet { UserDefaults.standard.set(healthMetrics.map(\.rawValue).sorted(), forKey: "healthMetrics") }
     }
@@ -21,6 +24,7 @@ final class AppModel: ObservableObject {
     private let health = HealthKitImporter()
 
     init() {
+        displayUnits = UserDefaults.standard.string(forKey: "displayUnits").flatMap(DisplayUnits.init(rawValue:)) ?? .preferred
         healthMetrics = Set((UserDefaults.standard.stringArray(forKey: "healthMetrics") ?? []).compactMap(Metric.init(rawValue:)))
         healthEnabled = UserDefaults.standard.bool(forKey: "healthEnabled")
     }
