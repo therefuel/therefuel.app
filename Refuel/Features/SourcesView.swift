@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import UniformTypeIdentifiers
 
 struct JSONFile: FileDocument {
@@ -35,6 +36,7 @@ private enum LocalImportPreview: Identifiable, Sendable {
 
 struct SourcesView: View {
     @EnvironmentObject var model: AppModel
+    @Environment(\.openURL) private var openURL
     @State private var chooseHealth = false
     @State private var pendingHealthSelection: Set<Metric>?
     @State private var importFile = false
@@ -85,6 +87,17 @@ struct SourcesView: View {
                         }.font(.subheadline)
                         .disabled(model.busy || parsing)
                     }
+                    Divider()
+                    Text("Access and history").font(.subheadline.weight(.semibold))
+                    Text("Apple asks which read types to allow and, on supported iOS versions, whether to share limited or full history. To change an existing choice, open Apple Health → your profile → Apps and Services → Refuel. You can also review Refuel’s system settings.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                    Button {
+                        if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
+                    } label: {
+                        Label("Open Refuel Settings", systemImage: "gear")
+                    }
+                    .buttonStyle(.bordered)
+                    .disabled(model.busy || parsing)
                     Text("Recent sync starts with the preceding 90 days and keeps reading new records. Full history is a separate, resumable import. Sync runs when requested. Read permissions can be managed in Apple Health; an empty query is not proof that permission was denied.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
@@ -355,7 +368,7 @@ struct HealthPermissionView: View {
                         .font(.title2.weight(.semibold))
                     Text("Refuel can bring together your body measurements, glucose, nutrition, sleep and activity from Apple Health. All records stay on this device; Refuel requests read access only.")
                         .font(.subheadline)
-                    Text("On Apple's next screen, turn on the read types you want. For historical insights, choose Allow All Data (if offered) instead of limited history. You can decline or change access at any time.")
+                    Text("Continue opens Apple’s own permission flow when access has not already been configured. First, turn on the read types you want. Then, on the history screen, choose Allow All Data if offered and you want historical insights. You can decline or change access at any time.")
                         .font(.footnote)
                 }
                 Section {
