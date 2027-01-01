@@ -86,6 +86,14 @@ final class HealthKitImporter {
     }
 
     @MainActor
+    func canSyncWithoutPermissionPrompt(metrics: Set<Metric>) async -> Bool {
+        guard Self.available else { return false }
+        let types = Set<HKObjectType>(metrics.compactMap(Self.sampleType).map { $0 as HKObjectType })
+        guard !types.isEmpty else { return false }
+        return await authorizationRequestStatus(for: types) == .unnecessary
+    }
+
+    @MainActor
     func requestReadAccess(metrics: Set<Metric>) async throws {
         guard Self.available else { throw HealthImportError.unavailable }
         let types = Set<HKObjectType>(metrics.compactMap(Self.sampleType).map { $0 as HKObjectType })
@@ -93,7 +101,7 @@ final class HealthKitImporter {
         if await authorizationRequestStatus(for: types) == .unnecessary { return }
         do {
             // The app reads only: no requested share/write types.
-            try await healthStore.requestAuthorization(toShare: nil, read: types)
+            try await healthStore.requestAuthorization(toShare: [], read: types)
         } catch {
             // The system may have recorded the user's choices even if the
             // permission callback failed. Never infer actual read access.
@@ -189,6 +197,7 @@ final class HealthKitImporter {
             guard let type = Self.sampleType(metric) else { continue }
             await progress("Reading \(metric.title) (\(position + 1)/\(chosen.count)) · \(result.added.formatted()) added", false)
             let key = Self.checkpointKey(metric: metric, since: since)
+            let previousChanges = result.added + result.removed
             do {
                 var anchor: HKQueryAnchor?
                 if let data = try await repository.anchor(forKey: key) {
@@ -217,7 +226,7 @@ final class HealthKitImporter {
                 let error = error as NSError
                 result.failed.append("\(metric.title) [\(error.domain):\(error.code)]" + (Self.isAuthorizationNotDetermined(error) ? " — permission request incomplete" : ""))
             }
-            await progress("Read \(position + 1)/\(chosen.count) types · \(result.added.formatted()) added", true)
+            await progress("Read \(position + 1)/\(chosen.count) types · \(result.added.formatted()) added", result.added + result.removed > previousChanges)
         }
         return result
     }

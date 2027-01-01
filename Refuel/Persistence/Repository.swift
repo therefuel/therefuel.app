@@ -185,6 +185,28 @@ actor Repository {
         }
     }
 
+    // Keep a diagnostic summary of each sync attempt in the protected local
+    // database, separate from the per-batch reports. Never store raw measurements
+    // or underlying error userInfo in this log.
+    func recordHealthSync(status: String) throws {
+        try db.write { db in
+            try ImportReport(source: "Apple Health sync", status: status).insert(db)
+            try db.execute(sql: """
+                DELETE FROM importReports WHERE source = 'Apple Health sync'
+                AND id NOT IN (
+                    SELECT id FROM importReports WHERE source = 'Apple Health sync'
+                    ORDER BY completedAt DESC, id DESC LIMIT 50
+                )
+                """)
+        }
+    }
+
+    func lastHealthSync() throws -> ImportReport? {
+        try db.read { db in
+            try ImportReport.fetchOne(db, sql: "SELECT * FROM importReports WHERE source = 'Apple Health sync' ORDER BY completedAt DESC, id DESC LIMIT 1")
+        }
+    }
+
     func reports() throws -> [ImportReport] {
         try db.read { db in try ImportReport.fetchAll(db, sql: "SELECT * FROM importReports ORDER BY completedAt DESC LIMIT 50") }
     }
@@ -229,7 +251,7 @@ actor Repository {
         try db.write { db in
             try db.execute(sql: "DELETE FROM observations WHERE origin = ?", arguments: [kind])
             if kind == "healthkit" {
-                try db.execute(sql: "DELETE FROM importReports WHERE source = 'Apple Health'")
+                try db.execute(sql: "DELETE FROM importReports WHERE source IN ('Apple Health', 'Apple Health sync')")
             } else {
                 try db.execute(sql: "DELETE FROM importReports WHERE source IN ('CSV', 'Cronometer Daily Nutrition')")
             }

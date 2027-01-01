@@ -8,6 +8,10 @@ final class AppModel: ObservableObject {
     @Published var reports: [ImportReport] = []
     @Published var sourceInventory: [SourceInventoryItem] = []
     @Published var lastHealthBatch: Date?
+    @Published private(set) var lastHealthSync: ImportReport?
+    @Published var autoSyncHealth = true {
+        didSet { UserDefaults.standard.set(autoSyncHealth, forKey: "autoSyncHealth") }
+    }
     @Published var day = Calendar.current.startOfDay(for: Date())
     @Published var busy = false
     @Published private(set) var healthProgress: String?
@@ -25,11 +29,13 @@ final class AppModel: ObservableObject {
     }
     private var repository: Repository?
     private let health = HealthKitImporter()
+    private var lastHealthAttempt: Date?
 
     init() {
         displayUnits = UserDefaults.standard.string(forKey: "displayUnits").flatMap(DisplayUnits.init(rawValue:)) ?? .preferred
         healthMetrics = Set((UserDefaults.standard.stringArray(forKey: "healthMetrics") ?? []).compactMap(Metric.init(rawValue:)))
         healthEnabled = UserDefaults.standard.bool(forKey: "healthEnabled")
+        autoSyncHealth = UserDefaults.standard.object(forKey: "autoSyncHealth") as? Bool ?? true
     }
 
     func start() async {
@@ -54,6 +60,7 @@ final class AppModel: ObservableObject {
         reports = try await repository.reports()
         sourceInventory = try await repository.sourceInventory()
         lastHealthBatch = try await repository.lastHealthBatch()
+        lastHealthSync = try await repository.lastHealthSync()
     }
 
     var today: [Observation] { observations.filter { Calendar.current.isDate($0.groupingDate, inSameDayAs: day) } }
@@ -115,15 +122,49 @@ final class AppModel: ObservableObject {
         await readHealth(history: history)
     }
 
-    private func readHealth(history: Bool = false) async {
+    // Avoid repeated foreground refreshes when a system sheet or another app
+    // briefly deactivates Refuel. A manual sync is always available.
+    nonisolated static func foregroundSyncDue(lastAttempt: Date?, now: Date) -> Bool {
+        guard let lastAttempt else { return true }
+        let elapsed = now.timeIntervalSince(lastAttempt)
+        return elapsed >= 60 || elapsed < 0
+    }
+
+    func automaticHealthSyncIfNeeded() async {
+        guard ready, autoSyncHealth, healthEnabled, !healthMetrics.isEmpty, !busy,
+              Self.foregroundSyncDue(lastAttempt: lastHealthAttempt, now: Date()) else { return }
+        await readHealth(automatic: true)
+    }
+
+    private func recordHealthAttempt(_ message: String, repository: Repository) async {
+        status = message
+        do {
+            try await repository.recordHealthSync(status: message)
+            lastHealthSync = try await repository.lastHealthSync()
+        } catch {
+            // The import itself remains saved if writing its diagnostic fails.
+            status = message + "\nCould not save the local sync diagnostic."
+        }
+    }
+
+    private func readHealth(history: Bool = false, automatic: Bool = false) async {
         guard let repository, !busy else { return }
         busy = true
+        lastHealthAttempt = Date()
+        let prefix = automatic ? "Automatic sync: " : history ? "Historical sync: " : "Recent sync: "
         healthProgress = "Checking Apple Health permissions…"
         defer { busy = false; healthProgress = nil }
         // Recheck request status on every explicit sync so newly selected or
         // previously interrupted permissions do not leave the app stuck.
         do {
-            try await health.requestReadAccess(metrics: healthMetrics)
+            if automatic {
+                guard await health.canSyncWithoutPermissionPrompt(metrics: healthMetrics) else {
+                    await recordHealthAttempt(prefix + "Permission request needs attention. Open Sources and choose read types.", repository: repository)
+                    return
+                }
+            } else {
+                try await health.requestReadAccess(metrics: healthMetrics)
+            }
             healthEnabled = true // Request no longer necessary, not proof of read permission.
         } catch {
             let detail = error as NSError
@@ -131,8 +172,8 @@ final class AppModel: ObservableObject {
                 ? "Apple Health has not finished the permission request. In Apple Health, open your profile and find Refuel under Apps and Services, check the desired read types, then retry Choose read types in Refuel."
                 : "Apple Health could not complete the permission request. Retry Choose read types in Sources."
             let message = "\(guidance) (\(detail.domain):\(detail.code))"
-            status = message
-            self.error = message
+            await recordHealthAttempt(prefix + message, repository: repository)
+            if !automatic { self.error = message }
             return
         }
         healthProgress = "Preparing Apple Health sync…"
@@ -151,14 +192,14 @@ final class AppModel: ObservableObject {
                     catch { self.status = "Imported records are saved; dashboard refresh could not complete." }
                 }
             }
-            status = (history ? "Historical sync: " : "Recent sync: ") + result.description
+            await recordHealthAttempt(prefix + result.description, repository: repository)
             healthProgress = "Refreshing source inventory…"
             try await refresh()
         } catch {
             let detail = error as NSError
             let message = "Apple Health import or dashboard refresh could not complete (\(detail.domain):\(detail.code)). Saved batches are preserved. Retry from Sources."
-            status = message
-            self.error = message
+            await recordHealthAttempt(prefix + message, repository: repository)
+            if !automatic { self.error = message }
             try? await refresh()
         }
     }

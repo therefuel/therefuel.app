@@ -19,6 +19,25 @@ final class RefuelTests: XCTestCase {
         XCTAssertFalse(HealthKitImporter.isAuthorizationNotDetermined(NSError(domain: "Other", code: 5)))
     }
 
+    func testForegroundSyncThrottle() {
+        XCTAssertTrue(AppModel.foregroundSyncDue(lastAttempt: nil, now: date))
+        XCTAssertFalse(AppModel.foregroundSyncDue(lastAttempt: date, now: date.addingTimeInterval(30)))
+        XCTAssertTrue(AppModel.foregroundSyncDue(lastAttempt: date, now: date.addingTimeInterval(60)))
+        XCTAssertTrue(AppModel.foregroundSyncDue(lastAttempt: date, now: date.addingTimeInterval(-1)))
+    }
+
+    func testHealthSyncDiagnosticIsPersistedAndClearedWithHealthData() async throws {
+        let db = try Repository(path: ":memory:")
+        try await db.recordHealthSync(status: "Automatic sync: permission needs attention")
+        let sync = try await db.lastHealthSync()
+        XCTAssertEqual(sync?.status, "Automatic sync: permission needs attention")
+        let batch = try await db.lastHealthBatch()
+        XCTAssertNil(batch)
+        try await db.deleteImported(kind: "healthkit")
+        let cleared = try await db.lastHealthSync()
+        XCTAssertNil(cleared)
+    }
+
     func testMetricValidation() {
         XCTAssertTrue(Metric.protein.accepts(0))
         XCTAssertFalse(Metric.glucose.accepts(0))

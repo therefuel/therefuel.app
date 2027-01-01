@@ -60,6 +60,12 @@ struct SourcesView: View {
                     ProgressView(progress)
                         .font(.footnote)
                 }
+                if let last = model.lastHealthSync {
+                    LabeledContent("Last sync attempt", value: Date(timeIntervalSince1970: last.completedAt).formatted(date: .abbreviated, time: .shortened))
+                        .font(.caption)
+                    Text(last.status)
+                        .font(.footnote).foregroundStyle(.secondary).textSelection(.enabled)
+                }
                 if let last = model.lastHealthBatch {
                     LabeledContent("Last completed read batch", value: last.formatted(date: .abbreviated, time: .shortened))
                         .font(.caption)
@@ -73,6 +79,8 @@ struct SourcesView: View {
                         .buttonStyle(.borderedProminent)
                         .disabled(model.busy || parsing)
                     if model.healthEnabled {
+                        Toggle("Sync when Refuel opens", isOn: $model.autoSyncHealth)
+                            .disabled(model.busy || parsing)
                         Button { Task { await model.syncHealth() } } label: { Label("Sync recent data", systemImage: "arrow.clockwise") }
                             .buttonStyle(.bordered)
                             .disabled(model.busy || parsing)
@@ -98,7 +106,7 @@ struct SourcesView: View {
                     }
                     .buttonStyle(.bordered)
                     .disabled(model.busy || parsing)
-                    Text("Recent sync starts with the preceding 90 days and keeps reading new records. Full history is a separate, resumable import. Sync runs when requested. Read permissions can be managed in Apple Health; an empty query is not proof that permission was denied.")
+                    Text("Recent sync starts with the preceding 90 days and keeps reading new records. Full history is a separate, resumable import. Recent data is also refreshed when Refuel becomes active if automatic sync is enabled. Read permissions can be managed in Apple Health; an empty query is not proof that permission was denied.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }
@@ -159,7 +167,7 @@ struct SourcesView: View {
                             Text(Date(timeIntervalSince1970: report.completedAt).formatted(date: .abbreviated, time: .shortened))
                                 .font(.caption2).foregroundStyle(.secondary)
                         }
-                        Text(report.summary).font(.caption).foregroundStyle(.secondary)
+                        Text(report.source == "Apple Health sync" ? report.status : report.summary).font(.caption).foregroundStyle(.secondary)
                     }
                     Divider()
                 }
@@ -320,6 +328,14 @@ struct SourcesView: View {
             SectionHeading(title: "Available data", icon: "tray.full")
             Text("All stored history, independent of the date selected in Today. Review what each source actually supplied; this is not a live connection or coverage guarantee.")
                 .font(.footnote).foregroundStyle(.secondary)
+            let availableHealthMetrics = Set(model.sourceInventory.filter { $0.origin == "healthkit" }.map(\.metric))
+            let missing = HealthKitImporter.supported.filter { model.healthMetrics.contains($0) && !availableHealthMetrics.contains($0) }
+            if model.healthEnabled && !missing.isEmpty {
+                Text("No stored Apple Health samples: " + missing.map(\.title).joined(separator: ", "))
+                    .font(.footnote).foregroundStyle(.secondary)
+                Text("Missing samples may mean no data was shared, access was restricted, or sync has not reached those records yet.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
             if model.sourceInventory.isEmpty {
                 EmptyNote(title: "No stored measurements", message: "Sync or import a source to see which metrics are available.")
             }

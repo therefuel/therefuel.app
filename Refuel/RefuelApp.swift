@@ -3,6 +3,7 @@ import SwiftUI
 @main
 struct RefuelApp: App {
     @StateObject private var model = AppModel()
+    @Environment(\.scenePhase) private var scenePhase
     @AppStorage("didOfferHealthSetup") private var didOfferHealthSetup = false
     @State private var showHealthSetup = false
     @State private var pendingHealthSelection: Set<Metric>?
@@ -39,7 +40,14 @@ struct RefuelApp: App {
             .environmentObject(model)
             .tint(Brand.green)
             .task { await model.start() }
+            .onChange(of: scenePhase, initial: true) { _, phase in
+                guard phase == .active else { return }
+                Task { await model.automaticHealthSyncIfNeeded() }
+            }
             .onChange(of: model.ready, initial: true) { _, ready in
+                if ready, scenePhase == .active {
+                    Task { await model.automaticHealthSyncIfNeeded() }
+                }
                 guard ready, !didOfferHealthSetup, HealthKitImporter.available else { return }
                 if model.healthEnabled {
                     didOfferHealthSetup = true
