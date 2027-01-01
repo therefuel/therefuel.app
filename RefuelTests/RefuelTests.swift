@@ -315,4 +315,30 @@ final class RefuelTests: XCTestCase {
         XCTAssertEqual(timeline.dailyTotals.count, 1)
     }
 
+    func testNutritionReviewSeparatesTimedAndDateOnlyAndDistinguishesMissingFromZero() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+        let day = try XCTUnwrap(LocalDay.date(for: "2026-01-07", timeZone: calendar.timeZone))
+        let csv = "Date,Protein (g),Fiber (g)\n2026-01-01,0,\n2026-01-07,40,12"
+        let totals = try CronometerDailyImporter.parse(Data(csv.utf8)).records
+        var timed = imported("timed", metric: .protein, value: 100, source: CronometerDailyImporter.sourceID)
+        timed.start = day.timeIntervalSince1970
+        let other = Observation.manual(metric: .protein, value: 25, date: day)
+        let records = totals + [timed, other]
+        let sources = Analytics.nutritionSources(records, endingOn: day, calendar: calendar)
+        XCTAssertEqual(sources.count, 3)
+        let daily = try XCTUnwrap(sources.first { $0.daily })
+        let review = Analytics.nutritionReview(records, source: daily, endingOn: day, calendar: calendar)
+        let protein = try XCTUnwrap(review.first { $0.metric == .protein })
+        XCTAssertEqual(protein.today, 40)
+        XCTAssertEqual(protein.days.count, 2)
+        XCTAssertEqual(protein.average, 20)
+        let fiber = try XCTUnwrap(review.first { $0.metric == .fiber })
+        XCTAssertEqual(fiber.days.count, 1)
+        XCTAssertEqual(fiber.average, 12)
+        let energy = try XCTUnwrap(review.first { $0.metric == .energy })
+        XCTAssertNil(energy.today)
+        XCTAssertNil(energy.average)
+    }
+
 }

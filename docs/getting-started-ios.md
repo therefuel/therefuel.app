@@ -87,3 +87,7 @@ Sources → Available data reports all stored source/metric combinations, record
 ### Daily timeline
 
 Today includes journal event starts and actual measurement groups by local hour, with separate source-specific metric summaries and sample counts. Expand each hour for recorded intervals and select a metric domain (journal context remains visible). Ongoing intervals begun earlier are labelled separately. Date-only nutrition totals are listed above the hours with no invented measurement time. The timeline is descriptive, not a fasting detector or interpretation of the glucose response to a meal.
+
+### Nutrition review
+
+Today prioritizes protein and fiber, then energy, carbohydrate, fat and water. Select one source and granularity (timed entries or date-only totals); Refuel never sums potentially duplicated data across them. The table shows the selected date's recorded sum, the average of available daily totals over seven calendar days, and the number of days with data per metric. The chart preserves gaps and explicit recorded zeros. These are records of intake, not evidence of adequacy, prescribed goals, deficits, or prompts to restrict intake.
