@@ -285,4 +285,34 @@ final class RefuelTests: XCTestCase {
         XCTAssertNil(lastBatch)
     }
 
+    func testTimelineKeepsDailyTotalsOutsideHoursAndPreservesContext() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+        let day = try XCTUnwrap(LocalDay.date(for: "2026-01-01", timeZone: calendar.timeZone)).addingTimeInterval(-12 * 3600)
+        var a = imported("a")
+        a.start = day.addingTimeInterval(8 * 3600 + 60).timeIntervalSince1970
+        var b = a
+        b.id = "b"
+        b.start += 300
+        b.value = 110
+        var other = b
+        other.id = "other"
+        other.sourceID = "hk:other"
+        let daily = try CronometerDailyImporter.parse(Data("Date,Protein (g)\n2026-01-01,42".utf8)).records
+        let overlapping = JournalEvent(kind: .workout, title: "Earlier", start: day.addingTimeInterval(-60).timeIntervalSince1970,
+            end: day.addingTimeInterval(10).timeIntervalSince1970, note: "")
+        let meal = JournalEvent(kind: .meal, title: "Meal", start: a.start + 60, end: nil, note: "")
+        let nextDay = JournalEvent(kind: .note, title: "Next day", start: day.addingTimeInterval(86400).timeIntervalSince1970, end: nil, note: "")
+        let timeline = Analytics.timeline([a,b,other] + daily, events: [meal, overlapping, nextDay], day: day, calendar: calendar)
+        XCTAssertEqual(timeline.earlierEvents.map(\.id), [overlapping.id])
+        XCTAssertEqual(timeline.hours.count, 1)
+        XCTAssertEqual(timeline.hours.first?.events.map(\.id), [meal.id])
+        XCTAssertEqual(timeline.hours.first?.readings.count, 2)
+        let group = try XCTUnwrap(timeline.hours.first?.readings.first { $0.summary.sourceID == a.sourceID })
+        XCTAssertEqual(group.summary.count, 2)
+        XCTAssertEqual(group.summary.value, 105)
+        XCTAssertEqual(timeline.dailyTotals.first?.summary.value, 42)
+        XCTAssertEqual(timeline.dailyTotals.count, 1)
+    }
+
 }
